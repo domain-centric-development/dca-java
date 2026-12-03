@@ -14,9 +14,10 @@ import java.io.Serial;
  *
  * <p><b>For an expected failure the port's caller can answer</b> - a uniqueness only the store can
  * see, or a foreign system behind the port that refused or did not answer (a payment provider, a
- * mail provider: an external system on the context map). A failure of the system's own
- * infrastructure - its database, its broker - is no part of the contract and stays the platform's
- * own exception.
+ * mail provider: an external system on the context map), or a neighbouring context that refused
+ * or did not answer, whether over the network or in-process through its api - the owner decides,
+ * not the transport. A failure of the context's own infrastructure - its own store, its broker -
+ * is no part of the contract and stays the platform's own exception.
  *
  * <p><b>Inside the transaction.</b> The use case may catch it inside its transaction and return a
  * refusal: a returned {@link Refusal} rolls the transaction back like the exception would have.
