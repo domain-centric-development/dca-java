@@ -73,7 +73,11 @@ public final class TacticalPatternRules implements DcaRuleSet {
             valueObjectsHaveOneFactoryPerOrigin(),
             domainHoldsNoBarePrimitives(),
             ownedAggregatesAreLoadedThroughTheirOwner(),
-            modelTypesReceiveADomainGatewayOnlyAsAParameter());
+            modelTypesReceiveADomainGatewayOnlyAsAParameter(),
+            aggregateRootsLiveInAPackageOfTheirOwn(),
+            entitiesLiveInThePackageOfTheirAggregate(),
+            aggregatePackagesDoNotUseEachOther(),
+            modelPackageDependsOnNoSubPackage());
   }
 
   @Override
@@ -1362,6 +1366,261 @@ public final class TacticalPatternRules implements DcaRuleSet {
                 + " and the application may use the gateway freely. An empty selection passes.",
             "take the gateway as a parameter of the method that needs it, and let the domain"
                 + " service or the use case pass it in");
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // The cut of the domain model along aggregate boundaries
+  // ---------------------------------------------------------------------------------------------
+
+  public static DcaRule aggregateRootsLiveInAPackageOfTheirOwn() {
+    return DcaRule.check(
+            "DCA-TAC-028",
+            "Every aggregate root lives in a package of its own below the model package",
+            "The model package is cut along the consistency boundaries: one sub-package per"
+                + " aggregate holds its root, its entities, the values only it uses and its domain"
+                + " exceptions. A reader finds an aggregate by its package, and what belongs to two"
+                + " aggregates shows itself by sitting above them. Two roots in one package, or a"
+                + " root loose in the model package, blur the boundary the transaction keeps",
+            arch -> {
+              ModelPackages cut = new ModelPackages(arch);
+              DcaMarkers markers = arch.layout().markers();
+              List<String> violations = new ArrayList<>();
+              java.util.Map<String, List<String>> rootsByPackage = new java.util.TreeMap<>();
+              for (JavaClass root :
+                  classesMatching(arch, c -> ModelPackages.isAggregateRoot(c, markers))) {
+                if (cut.inModelPackageItself(root)) {
+                  violations.add(
+                      root.getName()
+                          + " sits directly in the model package "
+                          + root.getPackageName());
+                } else {
+                  cut.subPackage(root)
+                      .ifPresent(
+                          p ->
+                              rootsByPackage
+                                  .computeIfAbsent(p, k -> new ArrayList<>())
+                                  .add(root.getName()));
+                }
+              }
+              rootsByPackage.forEach(
+                  (pkg, roots) -> {
+                    if (roots.size() > 1) {
+                      violations.add(
+                          "the aggregate package "
+                              + pkg
+                              + " holds several aggregate roots: "
+                              + roots.stream().sorted().collect(Collectors.joining(", ")));
+                    }
+                  });
+              fail(
+                  "Every aggregate root must live in a package of its own below the model package.",
+                  violations.stream().sorted().toList());
+            })
+        .experimental()
+        .selecting(
+            "Concrete classes assignable to the aggregate-root role that the layout places in a"
+                + " domain model - the configured model sub-package of a domain layer, at any"
+                + " depth. A root outside the domain model is not selected.")
+        .checking(
+            "No selected root sits directly in its model package, and no two roots share the"
+                + " sub-package directly below the model package - their aggregate package. A"
+                + " root deeper inside its aggregate package belongs to that package. Roots of"
+                + " different contexts never share a model package. An empty selection passes.",
+            "move each aggregate root with its entities, the values only it uses and its domain"
+                + " exceptions into a package of its own below the model package, named after the"
+                + " aggregate");
+  }
+
+  public static DcaRule entitiesLiveInThePackageOfTheirAggregate() {
+    return DcaRule.check(
+            "DCA-TAC-029",
+            "An entity lives in the package of its aggregate root",
+            "An entity has no life outside its aggregate: the root guards its invariants and the"
+                + " repository loads and saves it with the root. Its place in the code says the"
+                + " same - the aggregate package of the root that holds it. An entity elsewhere"
+                + " reads as shared, and an entity two aggregates hold is one aggregate too many",
+            arch -> {
+              ModelPackages cut = new ModelPackages(arch);
+              DcaMarkers markers = arch.layout().markers();
+              java.util.Map<JavaClass, java.util.Set<String>> holders = new java.util.HashMap<>();
+              for (JavaClass root :
+                  classesMatching(arch, c -> ModelPackages.isAggregateRoot(c, markers))) {
+                Optional<String> rootPackage = cut.subPackage(root);
+                if (rootPackage.isEmpty() || cut.inModelPackageItself(root)) {
+                  continue;
+                }
+                java.util.Deque<JavaClass> open = new java.util.ArrayDeque<>(List.of(root));
+                java.util.Set<JavaClass> seen = new java.util.HashSet<>();
+                while (!open.isEmpty()) {
+                  JavaClass holder = open.pop();
+                  if (!seen.add(holder)) {
+                    continue;
+                  }
+                  for (JavaField field : TypeInspection.instanceFields(holder)) {
+                    for (JavaClass involved : TypeInspection.involvedTypes(field, holder)) {
+                      if (isConcreteNonRootEntity(involved, markers) && !involved.isInterface()) {
+                        holders
+                            .computeIfAbsent(involved, k -> new java.util.TreeSet<>())
+                            .add(rootPackage.get());
+                        open.push(involved);
+                      }
+                    }
+                  }
+                }
+              }
+              List<String> violations = new ArrayList<>();
+              for (JavaClass entity : nonRootEntities(arch)) {
+                if (entity.isInterface() || cut.modelPackage(entity).isEmpty()) {
+                  continue;
+                }
+                java.util.Set<String> owners = holders.getOrDefault(entity, java.util.Set.of());
+                Optional<String> own = cut.subPackage(entity);
+                if (owners.size() > 1) {
+                  violations.add(
+                      entity.getName()
+                          + " is held by the aggregates of several packages: "
+                          + String.join(", ", owners));
+                } else if (owners.size() == 1) {
+                  String owner = owners.iterator().next();
+                  if (!own.map(owner::equals).orElse(false)) {
+                    violations.add(
+                        entity.getName()
+                            + " is held by the aggregate root in "
+                            + owner
+                            + " but sits in "
+                            + entity.getPackageName());
+                  }
+                } else if (cut.aggregatePackage(entity).isEmpty()) {
+                  violations.add(
+                      entity.getName()
+                          + " is held by no aggregate root and sits in "
+                          + entity.getPackageName()
+                          + ", which holds no aggregate root");
+                }
+              }
+              fail(
+                  "Every entity must live in the aggregate package of the root that holds it.",
+                  violations.stream().sorted().toList());
+            })
+        .experimental()
+        .selecting(
+            "Non-interface classes assignable to the entity role but not to the aggregate-root"
+                + " role that the layout places in a domain model.")
+        .checking(
+            "The owning root of an entity is the aggregate root whose instance state holds it -"
+                + " through a field's type, arrays or generic arguments, directly or through"
+                + " other entities it holds. An entity held by roots of one aggregate package"
+                + " sits in that package or below it; an entity held by roots of two or more"
+                + " aggregate packages is reported; an entity no root holds sits in an aggregate"
+                + " package - a sub-package of the model package that holds an aggregate root."
+                + " Roots that sit directly in the model package hold nothing for this rule. An"
+                + " empty selection passes.",
+            "move the entity into the package of the aggregate root that holds it; an entity two"
+                + " aggregates need is a sign of a missing aggregate or of a value");
+  }
+
+  public static DcaRule aggregatePackagesDoNotUseEachOther() {
+    return DcaRule.check(
+            "DCA-TAC-030",
+            "A type in one aggregate package is not used by another aggregate package",
+            "What one aggregate owns, another does not touch: the other aggregate is referenced"
+                + " by an identity, and an identity or a value two aggregates need belongs to both"
+                + " - it lives in the model package above them, the lowest common package. Domain"
+                + " events, domain services, read models, the application and the adapters span"
+                + " aggregates and may use any of them",
+            arch -> {
+              ModelPackages cut = new ModelPackages(arch);
+              java.util.Set<String> violations = new java.util.TreeSet<>();
+              for (JavaClass type :
+                  classesMatching(arch, c -> cut.aggregatePackage(c).isPresent())) {
+                String from = cut.aggregatePackage(type).orElseThrow();
+                type.getDirectDependenciesFromSelf().stream()
+                    .forEach(
+                        dependency -> {
+                          JavaClass target = dependency.getTargetClass().getBaseComponentType();
+                          cut.aggregatePackage(target)
+                              .filter(to -> !to.equals(from))
+                              .ifPresent(
+                                  to ->
+                                      violations.add(
+                                          type.getName()
+                                              + " in "
+                                              + from
+                                              + " uses "
+                                              + target.getName()
+                                              + " of the aggregate package "
+                                              + to));
+                        });
+              }
+              fail(
+                  "An aggregate package must not use a type of another aggregate package; move a"
+                      + " type two aggregates need into the model package.",
+                  List.copyOf(violations));
+            })
+        .experimental()
+        .selecting(
+            "Classes in an aggregate package: a sub-package directly below the model package of a"
+                + " domain layer, at any depth, that holds a concrete class assignable to the"
+                + " aggregate-root role.")
+        .checking(
+            "No selected class depends - by field, method signature, call, constructor,"
+                + " inheritance, annotation or any other dependency the class file records - on a"
+                + " class of another aggregate package of the same model package; arrays count by"
+                + " their component type. Dependencies on the model package itself, on concept"
+                + " modules (sub-packages without an aggregate root) and on everything outside the"
+                + " model package pass. An empty selection passes.",
+            "move the type both aggregates need - an identity, a value - into the model package,"
+                + " and reference the other aggregate by its identity only");
+  }
+
+  public static DcaRule modelPackageDependsOnNoSubPackage() {
+    return DcaRule.check(
+            "DCA-TAC-031",
+            "The model package itself depends on no aggregate or concept sub-package",
+            "The model package holds what several aggregates share; the sub-packages build on it."
+                + " A shared type that reaches down into one aggregate or concept module is not"
+                + " shared - it belongs to that package - and the dependency runs in a circle"
+                + " through the model",
+            arch -> {
+              ModelPackages cut = new ModelPackages(arch);
+              java.util.Set<String> violations = new java.util.TreeSet<>();
+              for (JavaClass type : classesMatching(arch, cut::inModelPackageItself)) {
+                type.getDirectDependenciesFromSelf()
+                    .forEach(
+                        dependency -> {
+                          JavaClass target = dependency.getTargetClass().getBaseComponentType();
+                          cut.subPackage(target)
+                              .filter(
+                                  sub ->
+                                      cut.modelPackage(type)
+                                          .map(m -> sub.startsWith(m + "."))
+                                          .orElse(false))
+                              .ifPresent(
+                                  sub ->
+                                      violations.add(
+                                          type.getName()
+                                              + " uses "
+                                              + target.getName()
+                                              + " of the sub-package "
+                                              + sub));
+                        });
+              }
+              fail(
+                  "The model package must not depend on its sub-packages; move the type into the"
+                      + " sub-package it serves or the shared type up into the model package.",
+                  List.copyOf(violations));
+            })
+        .experimental()
+        .selecting(
+            "Classes that sit directly in the model package of a domain layer - not in a"
+                + " sub-package of it.")
+        .checking(
+            "No selected class depends - by any dependency the class file records, arrays by"
+                + " their component type - on a class in a sub-package of its own model package,"
+                + " whether that sub-package holds an aggregate root or not. An empty selection"
+                + " passes.",
+            "move the type into the sub-package it serves, or move the type it uses up into the"
+                + " model package");
   }
 
   private static List<JavaClass> ownedAggregateRoots(DcaArchitecture arch) {

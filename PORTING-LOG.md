@@ -577,3 +577,18 @@ registry's field, a registry call, a method returning a gateway that constructs 
 The .NET library now has `dca.rules.freeze` for the same ids as this one. Nothing changed here in what freezes;
 `DcaRule.freezable()` was added so that `rules.json` can carry the set without an architecture, and the refusal
 sentence is pinned by a test because .NET copies it verbatim.
+
+## 2026-12-04 — DCA-TAC-028…031: the domain model cut along aggregate boundaries (WP-248)
+
+Four new rules, same ids in `dca-dotnet`, experimental, enforced. `ModelPackages` derives the cut from the layout:
+the model package of a class is its domain-layer placement plus `modelSubpackage`; the sub-package directly below it
+is an *aggregate package* when it holds a concrete class assignable to `aggregateRoot`, else a *concept module*.
+TAC-028: no root directly in the model package, no two roots in one aggregate package. TAC-029: the owning root of an
+entity is the root whose instance state holds it (`TypeInspection.involvedTypes`, transitively through held
+entities); held by one aggregate package → sits there; by two or more → reported; by none → must sit in some aggregate
+package. TAC-030: no `getDirectDependenciesFromSelf()` (base component type) from one aggregate package to another of
+the same model package; the model package and concept modules are free. TAC-031: a class directly in the model package
+depends on no class of a sub-package. A fifth candidate - "an aggregate package references another only through
+its identity type" - was dropped: TAC-030 forbids every such use, and the decision puts an identity two aggregates
+need into the model package, so it adds no violation TAC-030 does not report. Fixtures `tactical.modelcut.good|bad`;
+the `features.compat` fixture's model moved into `model/order/` because its whole-catalog test runs experimental rules.

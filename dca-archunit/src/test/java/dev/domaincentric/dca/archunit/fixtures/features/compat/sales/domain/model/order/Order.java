@@ -1,4 +1,4 @@
-package dev.domaincentric.dca.archunit.fixtures.features.compat.sales.domain.model;
+package dev.domaincentric.dca.archunit.fixtures.features.compat.sales.domain.model.order;
 
 import dev.domaincentric.dca.buildingblocks.ddd.tactical.BaseAggregateRoot;
 import java.time.Instant;

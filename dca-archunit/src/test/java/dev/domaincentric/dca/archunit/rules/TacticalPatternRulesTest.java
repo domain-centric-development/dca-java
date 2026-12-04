@@ -28,7 +28,7 @@ class TacticalPatternRulesTest {
   void ruleSetHasStableShape() {
     TacticalPatternRules set = new TacticalPatternRules(DcaLayout.forBasePackage(GOOD));
     assertEquals("tactical", set.name());
-    assertEquals(26, set.rules().size());
+    assertEquals(30, set.rules().size());
     Fixtures.assertIdsAreSequential(set, "TAC");
   }
 
@@ -40,7 +40,13 @@ class TacticalPatternRulesTest {
         // experimental and stricter than this fixture; its positive fixture is .tactical.primitives
         "DCA-TAC-025",
         // positive fixture in .tactical.ownership
-        "DCA-TAC-026");
+        "DCA-TAC-026",
+        // experimental; the shared fixture keeps a flat model, positive fixture in
+        // .tactical.modelcut
+        "DCA-TAC-028",
+        "DCA-TAC-029",
+        "DCA-TAC-030",
+        "DCA-TAC-031");
   }
 
   /** Every tactical rule has a negative fixture. */
@@ -56,7 +62,12 @@ class TacticalPatternRulesTest {
         // negative fixture in .tactical.ownership
         "DCA-TAC-026",
         // negative fixture in .tactical.gateways
-        "DCA-TAC-027");
+        "DCA-TAC-027",
+        // negative fixtures in .tactical.modelcut
+        "DCA-TAC-028",
+        "DCA-TAC-029",
+        "DCA-TAC-030",
+        "DCA-TAC-031");
   }
 
   @Test
@@ -371,5 +382,61 @@ class TacticalPatternRulesTest {
   @Test
   void aGatewayReceivedAsAParameterPasses() {
     Fixtures.passes(Fixtures.ROOT + ".tactical.gateways.good", "DCA-TAC-027");
+  }
+
+  private static final String MODEL_CUT_GOOD = Fixtures.ROOT + ".tactical.modelcut.good";
+  private static final String MODEL_CUT_BAD = Fixtures.ROOT + ".tactical.modelcut.bad";
+
+  /**
+   * A model cut into one package per aggregate, a shared identity in the model package and a
+   * concept module both aggregates may use.
+   */
+  @TestFactory
+  Stream<DynamicTest> aModelCutAlongAggregatesPasses() {
+    return Stream.of("DCA-TAC-028", "DCA-TAC-029", "DCA-TAC-030", "DCA-TAC-031")
+        .map(id -> DynamicTest.dynamicTest(id, () -> Fixtures.passes(MODEL_CUT_GOOD, id)));
+  }
+
+  /** DCA-TAC-028: a root loose in the model package, two roots in one aggregate package. */
+  @Test
+  void aRootWithoutAPackageOfItsOwnIsReported() {
+    String message = Fixtures.violation(MODEL_CUT_BAD, "DCA-TAC-028").getMessage();
+    assertTrue(message.contains("model.Fine sits directly in the model package"), message);
+    assertTrue(message.contains("holds several aggregate roots"), message);
+    assertTrue(message.contains("loan.Loan, ") && message.contains("loan.Reservation"), message);
+    assertFalse(message.contains("member.Member"), message);
+  }
+
+  /**
+   * DCA-TAC-029: an entity outside its root's package, one held by two aggregates, one held by no
+   * root in a concept module.
+   */
+  @Test
+  void anEntityOutsideItsAggregatePackageIsReported() {
+    String message = Fixtures.violation(MODEL_CUT_BAD, "DCA-TAC-029").getMessage();
+    assertTrue(message.contains("member.Renewal is held by the aggregate root in"), message);
+    assertTrue(message.contains("loan.Penalty is held by the aggregates of several"), message);
+    assertTrue(message.contains("period.Strike is held by no aggregate root"), message);
+  }
+
+  /** DCA-TAC-030: aggregates that use each other's identity, entity and value. */
+  @Test
+  void anAggregatePackageUsingAnotherIsReported() {
+    String message = Fixtures.violation(MODEL_CUT_BAD, "DCA-TAC-030").getMessage();
+    assertTrue(message.contains("member.Member in"), message);
+    assertTrue(
+        message.contains("uses " + MODEL_CUT_BAD + ".lending.domain.model.loan.LoanId"), message);
+    assertTrue(message.contains("loan.Loan in"), message);
+    assertTrue(message.contains("member.Renewal of the aggregate package"), message);
+    assertFalse(
+        message.contains("period."), "a concept module is no aggregate package: " + message);
+  }
+
+  /** DCA-TAC-031: a shared value that reaches down into an aggregate package. */
+  @Test
+  void theModelPackageReachingDownIsReported() {
+    String message = Fixtures.violation(MODEL_CUT_BAD, "DCA-TAC-031").getMessage();
+    assertTrue(message.contains("model.Shelf uses"), message);
+    assertTrue(message.contains("member.MemberStatus of the sub-package"), message);
   }
 }

@@ -1,8 +1,8 @@
 package dev.domaincentric.dca.archunit.fixtures.features.compat.sales.adapter.outgoing.persistence;
 
 import dev.domaincentric.dca.archunit.fixtures.features.compat.sales.application.shared.OrderRepository;
-import dev.domaincentric.dca.archunit.fixtures.features.compat.sales.domain.model.Order;
-import dev.domaincentric.dca.archunit.fixtures.features.compat.sales.domain.model.OrderId;
+import dev.domaincentric.dca.archunit.fixtures.features.compat.sales.domain.model.order.Order;
+import dev.domaincentric.dca.archunit.fixtures.features.compat.sales.domain.model.order.OrderId;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
