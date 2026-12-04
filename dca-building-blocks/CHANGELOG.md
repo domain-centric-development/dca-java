@@ -4,6 +4,8 @@ All notable changes to this artifact. Format: [Keep a Changelog](https://keepach
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-04
+
 ### Added
 
 - Specification combinators: `Specification<T>` gains the default methods `and`, `or`, `not` and the static

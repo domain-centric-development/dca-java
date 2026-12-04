@@ -4,6 +4,8 @@ All notable changes to this artifact. Format: [Keep a Changelog](https://keepach
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-04
+
 ### Added
 
 **The run as SARIF.** After its rules ran — on a green run too — `DcaArchitectureTest` writes the run as SARIF 2.1.0
@@ -15,6 +17,35 @@ file relative to the project root, with the line where the violation names one. 
 and `dca.sarif.enabled` in `dca-archunit.properties`, or `DCA_SARIF` (a path or `off`) and `DCA_SARIF_ROOT`,
 configure it. `DcaSarif` renders and writes it outside JUnit; `DcaRuleOutcome.violations()` carries the single
 violations. No new dependency.
+
+**`DCA-TAC-028`…`DCA-TAC-031` — the domain model cut along aggregate boundaries, experimental.** The sub-package
+directly below a context's model package is an aggregate package when it holds a concrete aggregate root, else a
+concept module. `TAC-028`: no root directly in the model package, no two roots in one aggregate package. `TAC-029`: an
+entity sits in the aggregate package of the root whose instance state holds it (directly or through held entities);
+one held by two aggregate packages is reported, one held by none sits in an aggregate package. `TAC-030`: no
+dependency from one aggregate package to another of the same model package. `TAC-031`: a class directly in the model
+package depends on no sub-package of it.
+
+**`DCA-TAC-032`…`DCA-TAC-034` — events, specifications and factories with their aggregate, experimental.** `TAC-032`:
+a domain event sits in the aggregate package whose classes construct it or call a static method of the event that
+returns it; one raised by two aggregate packages is reported, one raised by none is left to review. `TAC-033`: a
+specification over the roots of one aggregate package (method parameters, type arguments of its supertypes) sits in
+it. `TAC-034`: a factory whose declared methods return the roots of one aggregate package (at any generic depth) sits
+in it.
+
+**`DCA-TAC-035` — an aggregate root is taken or returned whole by its repository only, experimental.** For each
+concrete aggregate root, the output ports whose parameter or return types name it - the type itself, an array or a
+generic argument at any depth, so `Optional` and `List` count - are at most one, and that one carries the repository
+role. Ids, values and read models pass in any port; the violation names the root and every port that carries it.
+
+**`DCA-HEX-022` — an output port that serves unrelated concepts is two ports, experimental.** The methods of each
+port, linked when their signatures share a domain type, form at most one connected group; the violation names each
+group's methods and the types that hold it. A one-method port passes; a method naming no domain type neither links nor
+splits; overloads naming the same type are linked; a parameterless method naming identities only - the
+implementation's own identity - is in no group; a first-class collection (a type whose fields hold exactly one other
+domain type, in a collection or an array) names its element type too.
+
+Depends on `dca-building-blocks` 0.5.0.
 
 ## [0.14.0] - 2026-11-26
 
