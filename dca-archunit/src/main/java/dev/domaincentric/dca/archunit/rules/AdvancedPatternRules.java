@@ -589,7 +589,7 @@ public final class AdvancedPatternRules implements DcaRuleSet {
    * because a project may carry the marker without the suffix — as both reference samples do — or
    * the suffix without the marker.
    */
-  private static DescribedPredicate<JavaClass> specifications(DcaMarkers markers, String suffix) {
+  static DescribedPredicate<JavaClass> specifications(DcaMarkers markers, String suffix) {
     DescribedPredicate<JavaClass> byRole = markers.is("specification");
     DescribedPredicate<JavaClass> byName = JavaClass.Predicates.simpleNameEndingWith(suffix);
     return byRole

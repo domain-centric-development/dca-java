@@ -48,6 +48,21 @@ final class ModelPackages {
         .map(p -> p.layerPackage() + "." + arch.layout().modelSubpackage());
   }
 
+  /**
+   * The model package of the domain layer the class sits in, wherever in that layer it sits - for a
+   * type the rules place by what it serves rather than by where it is.
+   */
+  Optional<String> modelPackageOfLayer(JavaClass type) {
+    return arch.placement(type)
+        .filter(p -> p.layer() == DcaLayout.Layer.DOMAIN)
+        .map(p -> p.layerPackage() + "." + arch.layout().modelSubpackage());
+  }
+
+  /** Whether the class sits in the given package or below it. */
+  static boolean sitsIn(JavaClass type, String pkg) {
+    return type.getPackageName().equals(pkg) || type.getPackageName().startsWith(pkg + ".");
+  }
+
   /** Whether the class sits directly in its model package. */
   boolean inModelPackageItself(JavaClass type) {
     return modelPackage(type).map(m -> m.equals(type.getPackageName())).orElse(false);

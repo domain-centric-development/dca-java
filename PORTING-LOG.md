@@ -592,3 +592,14 @@ depends on no class of a sub-package. A fifth candidate - "an aggregate package 
 its identity type" - was dropped: TAC-030 forbids every such use, and the decision puts an identity two aggregates
 need into the model package, so it adds no violation TAC-030 does not report. Fixtures `tactical.modelcut.good|bad`;
 the `features.compat` fixture's model moved into `model/order/` because its whole-catalog test runs experimental rules.
+
+## 2026-12-04 — DCA-TAC-032…034: events, specifications and factories with their aggregate (WP-248)
+
+Three experimental rules, same ids in `dca-dotnet`, `dca-rust`, `dca-python`. Selection: the role (specifications
+also by suffix, as ADV-017) anywhere in a domain layer, so an event in a separate `domain/event` package is reported.
+032 "raises" = a constructor call from a class of an aggregate package of the same model package (the event's own
+calls excluded); one raiser → sits there, several → reported, none → not checked. 033 "over" = aggregate roots in
+declared-method parameter types and supertype type arguments; 034 "of" = roots in declared-method return types at
+any generic depth; exactly one aggregate package → sits there, else not checked. TAC-028/030 rationale updated:
+events now live in aggregate packages. No released rule pins events to an `event` package (ADV-002 requires the
+domain layer only). Fixtures `tactical.modelplacement.good|bad`.

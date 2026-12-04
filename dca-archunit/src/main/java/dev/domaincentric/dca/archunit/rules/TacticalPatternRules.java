@@ -77,7 +77,10 @@ public final class TacticalPatternRules implements DcaRuleSet {
             aggregateRootsLiveInAPackageOfTheirOwn(),
             entitiesLiveInThePackageOfTheirAggregate(),
             aggregatePackagesDoNotUseEachOther(),
-            modelPackageDependsOnNoSubPackage());
+            modelPackageDependsOnNoSubPackage(),
+            domainEventsLiveWithTheAggregateThatRaisesThem(),
+            specificationsLiveWithTheirAggregate(),
+            factoriesLiveWithTheirAggregate());
   }
 
   @Override
@@ -1377,8 +1380,8 @@ public final class TacticalPatternRules implements DcaRuleSet {
             "DCA-TAC-028",
             "Every aggregate root lives in a package of its own below the model package",
             "The model package is cut along the consistency boundaries: one sub-package per"
-                + " aggregate holds its root, its entities, the values only it uses and its domain"
-                + " exceptions. A reader finds an aggregate by its package, and what belongs to two"
+                + " aggregate holds its root, its entities, the values only it uses, its factories, its"
+                + " domain events, the specifications over it and its domain exceptions. A reader finds an aggregate by its package, and what belongs to two"
                 + " aggregates shows itself by sitting above them. Two roots in one package, or a"
                 + " root loose in the model package, blur the boundary the transaction keeps",
             arch -> {
@@ -1426,8 +1429,8 @@ public final class TacticalPatternRules implements DcaRuleSet {
                 + " sub-package directly below the model package - their aggregate package. A"
                 + " root deeper inside its aggregate package belongs to that package. Roots of"
                 + " different contexts never share a model package. An empty selection passes.",
-            "move each aggregate root with its entities, the values only it uses and its domain"
-                + " exceptions into a package of its own below the model package, named after the"
+            "move each aggregate root with its entities, the values only it uses, its factories,"
+                + " its domain events, the specifications over it and its domain exceptions into a package of its own below the model package, named after the"
                 + " aggregate");
   }
 
@@ -1526,7 +1529,7 @@ public final class TacticalPatternRules implements DcaRuleSet {
             "What one aggregate owns, another does not touch: the other aggregate is referenced"
                 + " by an identity, and an identity or a value two aggregates need belongs to both"
                 + " - it lives in the model package above them, the lowest common package. Domain"
-                + " events, domain services, read models, the application and the adapters span"
+                + " services, read models, the application and the adapters span"
                 + " aggregates and may use any of them",
             arch -> {
               ModelPackages cut = new ModelPackages(arch);
@@ -1621,6 +1624,205 @@ public final class TacticalPatternRules implements DcaRuleSet {
                 + " passes.",
             "move the type into the sub-package it serves, or move the type it uses up into the"
                 + " model package");
+  }
+
+  /**
+   * The aggregate packages of the model package {@code model} whose aggregate roots appear among
+   * {@code types}.
+   */
+  private static java.util.Set<String> aggregatePackagesOf(
+      ModelPackages cut, String model, java.util.Collection<JavaClass> types, DcaMarkers markers) {
+    java.util.Set<String> packages = new java.util.TreeSet<>();
+    for (JavaClass t : types) {
+      if (ModelPackages.isAggregateRoot(t, markers)) {
+        cut.aggregatePackage(t).filter(p -> p.startsWith(model + ".")).ifPresent(packages::add);
+      }
+    }
+    return packages;
+  }
+
+  public static DcaRule domainEventsLiveWithTheAggregateThatRaisesThem() {
+    return DcaRule.check(
+            "DCA-TAC-032",
+            "A domain event lives in the package of the aggregate that raises it",
+            "The aggregate whose state change the event records owns it; the event sits beside the"
+                + " root that raises it, so the aggregate package shows what the aggregate does and"
+                + " what it announces. An event raised by two aggregates is two facts under one name",
+            arch -> {
+              ModelPackages cut = new ModelPackages(arch);
+              DcaMarkers markers = arch.layout().markers();
+              List<String> violations = new ArrayList<>();
+              for (JavaClass event :
+                  classesMatching(
+                      arch,
+                      c ->
+                          markers.is("domainEvent").test(c)
+                              && !c.isInterface()
+                              && !c.getModifiers().contains(JavaModifier.ABSTRACT)
+                              && cut.modelPackageOfLayer(c).isPresent())) {
+                String model = cut.modelPackageOfLayer(event).orElseThrow();
+                java.util.Set<String> raisers = new java.util.TreeSet<>();
+                event.getConstructorCallsToSelf().stream()
+                    .map(call -> call.getOriginOwner())
+                    .filter(origin -> !origin.equals(event))
+                    .forEach(
+                        origin ->
+                            cut.aggregatePackage(origin)
+                                .filter(p -> p.startsWith(model + "."))
+                                .ifPresent(raisers::add));
+                if (raisers.size() > 1) {
+                  violations.add(
+                      event.getName()
+                          + " is raised by the aggregates of several packages: "
+                          + String.join(", ", raisers));
+                } else if (raisers.size() == 1) {
+                  String raiser = raisers.iterator().next();
+                  if (!ModelPackages.sitsIn(event, raiser)) {
+                    violations.add(
+                        event.getName()
+                            + " is raised by the aggregate in "
+                            + raiser
+                            + " but sits in "
+                            + event.getPackageName());
+                  }
+                }
+              }
+              fail(
+                  "Every domain event must live in the package of the aggregate that raises it.",
+                  violations.stream().sorted().toList());
+            })
+        .experimental()
+        .selecting(
+            "Concrete classes assignable to the domain-event role that the layout places in a"
+                + " domain layer, wherever in that layer they sit.")
+        .checking(
+            "An aggregate package raises an event when one of its classes - nested classes"
+                + " included - calls a constructor of the event; calls inside the event itself do"
+                + " not count, and only aggregate packages of the event's own model package count."
+                + " Raised by one aggregate package, the event sits in it or below it; raised by"
+                + " two or more, it is reported; raised by none - built only by a domain service,"
+                + " say - it is not checked. An empty selection passes.",
+            "move the event into the package of the aggregate that raises it; an event two"
+                + " aggregates raise is two events");
+  }
+
+  public static DcaRule specificationsLiveWithTheirAggregate() {
+    return DcaRule.check(
+            "DCA-TAC-033",
+            "A specification over one aggregate lives in that aggregate's package",
+            "A specification is a rule about one aggregate's state; it belongs to that aggregate as"
+                + " much as its invariants do. A specification over two aggregates takes both and is"
+                + " a domain service",
+            arch -> {
+              ModelPackages cut = new ModelPackages(arch);
+              DcaMarkers markers = arch.layout().markers();
+              DescribedPredicate<JavaClass> isSpecification =
+                  AdvancedPatternRules.specifications(markers, arch.layout().specificationSuffix());
+              List<String> violations = new ArrayList<>();
+              for (JavaClass spec :
+                  classesMatching(
+                      arch,
+                      c -> isSpecification.test(c) && cut.modelPackageOfLayer(c).isPresent())) {
+                java.util.Set<JavaClass> subjects = new java.util.LinkedHashSet<>();
+                for (JavaMethod method : spec.getMethods()) {
+                  if (method.getModifiers().contains(JavaModifier.SYNTHETIC)
+                      || method.getModifiers().contains(JavaModifier.BRIDGE)) {
+                    continue;
+                  }
+                  method
+                      .getParameterTypes()
+                      .forEach(t -> subjects.addAll(TypeInspection.involvedTypes(t)));
+                }
+                spec.getInterfaces().forEach(t -> subjects.addAll(TypeInspection.involvedTypes(t)));
+                spec.getSuperclass()
+                    .ifPresent(t -> subjects.addAll(TypeInspection.involvedTypes(t)));
+                placeWithTheOneAggregate(
+                    cut, markers, spec, subjects, "is a specification over", violations);
+              }
+              fail(
+                  "Every specification over one aggregate must live in that aggregate's package.",
+                  violations.stream().sorted().toList());
+            })
+        .experimental()
+        .selecting(
+            "Non-interface classes assignable to the specification role or named *Specification"
+                + " (the selection of DCA-ADV-017) that the layout places in a domain layer.")
+        .checking(
+            "The specification is over the aggregate roots that appear in the parameter types of"
+                + " the methods it declares or in the type arguments of the types it extends or"
+                + " implements, at any generic depth. Over the roots of exactly one aggregate"
+                + " package of its own model package, it sits in that package or below it; over"
+                + " two or more, or over none, it is not checked. An empty selection passes.",
+            "move the specification into the package of the aggregate it tests");
+  }
+
+  public static DcaRule factoriesLiveWithTheirAggregate() {
+    return DcaRule.check(
+            "DCA-TAC-034",
+            "A factory of an aggregate lives in that aggregate's package",
+            "A factory builds one aggregate whole and valid; it knows the aggregate's inside and"
+                + " changes with it. A factory that builds from several aggregates is a domain"
+                + " service",
+            arch -> {
+              ModelPackages cut = new ModelPackages(arch);
+              DcaMarkers markers = arch.layout().markers();
+              List<String> violations = new ArrayList<>();
+              for (JavaClass factory :
+                  classesMatching(
+                      arch,
+                      c ->
+                          markers.is("factory").test(c)
+                              && !c.isInterface()
+                              && cut.modelPackageOfLayer(c).isPresent())) {
+                java.util.Set<JavaClass> built = new java.util.LinkedHashSet<>();
+                for (JavaMethod method : factory.getMethods()) {
+                  if (method.getModifiers().contains(JavaModifier.SYNTHETIC)
+                      || method.getModifiers().contains(JavaModifier.BRIDGE)) {
+                    continue;
+                  }
+                  built.addAll(TypeInspection.involvedTypes(method.getReturnType()));
+                }
+                placeWithTheOneAggregate(cut, markers, factory, built, "builds", violations);
+              }
+              fail(
+                  "Every factory of an aggregate must live in that aggregate's package.",
+                  violations.stream().sorted().toList());
+            })
+        .experimental()
+        .selecting(
+            "Non-interface classes assignable to the factory role that the layout places in a"
+                + " domain layer.")
+        .checking(
+            "The factory builds the aggregate roots that appear in the return types of the methods"
+                + " it declares - the type itself or a generic argument at any depth. Building the"
+                + " roots of exactly one aggregate package of its own model package, it sits in"
+                + " that package or below it; building two or more, or none, it is not checked. An"
+                + " empty selection passes.",
+            "move the factory into the package of the aggregate it builds");
+  }
+
+  private static void placeWithTheOneAggregate(
+      ModelPackages cut,
+      DcaMarkers markers,
+      JavaClass type,
+      java.util.Collection<JavaClass> subjects,
+      String verb,
+      List<String> violations) {
+    String model = cut.modelPackageOfLayer(type).orElseThrow();
+    java.util.Set<String> packages = aggregatePackagesOf(cut, model, subjects, markers);
+    if (packages.size() == 1) {
+      String owner = packages.iterator().next();
+      if (!ModelPackages.sitsIn(type, owner)) {
+        violations.add(
+            type.getName()
+                + " "
+                + verb
+                + " the aggregate in "
+                + owner
+                + " but sits in "
+                + type.getPackageName());
+      }
+    }
   }
 
   private static List<JavaClass> ownedAggregateRoots(DcaArchitecture arch) {

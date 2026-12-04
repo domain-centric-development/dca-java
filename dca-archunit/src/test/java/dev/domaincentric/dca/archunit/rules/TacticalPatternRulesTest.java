@@ -28,7 +28,7 @@ class TacticalPatternRulesTest {
   void ruleSetHasStableShape() {
     TacticalPatternRules set = new TacticalPatternRules(DcaLayout.forBasePackage(GOOD));
     assertEquals("tactical", set.name());
-    assertEquals(30, set.rules().size());
+    assertEquals(33, set.rules().size());
     Fixtures.assertIdsAreSequential(set, "TAC");
   }
 
@@ -46,7 +46,11 @@ class TacticalPatternRulesTest {
         "DCA-TAC-028",
         "DCA-TAC-029",
         "DCA-TAC-030",
-        "DCA-TAC-031");
+        "DCA-TAC-031",
+        // experimental; fixtures in .tactical.modelplacement
+        "DCA-TAC-032",
+        "DCA-TAC-033",
+        "DCA-TAC-034");
   }
 
   /** Every tactical rule has a negative fixture. */
@@ -67,7 +71,11 @@ class TacticalPatternRulesTest {
         "DCA-TAC-028",
         "DCA-TAC-029",
         "DCA-TAC-030",
-        "DCA-TAC-031");
+        "DCA-TAC-031",
+        // experimental; fixtures in .tactical.modelplacement
+        "DCA-TAC-032",
+        "DCA-TAC-033",
+        "DCA-TAC-034");
   }
 
   @Test
@@ -438,5 +446,49 @@ class TacticalPatternRulesTest {
     String message = Fixtures.violation(MODEL_CUT_BAD, "DCA-TAC-031").getMessage();
     assertTrue(message.contains("model.Shelf uses"), message);
     assertTrue(message.contains("member.MemberStatus of the sub-package"), message);
+  }
+
+  private static final String PLACEMENT_GOOD = Fixtures.ROOT + ".tactical.modelplacement.good";
+  private static final String PLACEMENT_BAD = Fixtures.ROOT + ".tactical.modelplacement.bad";
+
+  /**
+   * An event, a specification and a factory beside the root they serve, and a specification over
+   * two aggregates in a domain service, which is not checked.
+   */
+  @TestFactory
+  Stream<DynamicTest> eventsSpecificationsAndFactoriesWithTheirAggregatePass() {
+    return Stream.of(
+            "DCA-TAC-028",
+            "DCA-TAC-029",
+            "DCA-TAC-030",
+            "DCA-TAC-031",
+            "DCA-TAC-032",
+            "DCA-TAC-033",
+            "DCA-TAC-034")
+        .map(id -> DynamicTest.dynamicTest(id, () -> Fixtures.passes(PLACEMENT_GOOD, id)));
+  }
+
+  /** DCA-TAC-032: an event in a domain event package, an event two aggregates raise. */
+  @Test
+  void anEventAwayFromItsRaiserIsReported() {
+    String message = Fixtures.violation(PLACEMENT_BAD, "DCA-TAC-032").getMessage();
+    assertTrue(message.contains("event.LoanOpened is raised by the aggregate in"), message);
+    assertTrue(message.contains("model.Noted is raised by the aggregates of several"), message);
+  }
+
+  /** DCA-TAC-033: a specification over one aggregate in another aggregate's package. */
+  @Test
+  void aSpecificationAwayFromItsAggregateIsReported() {
+    String message = Fixtures.violation(PLACEMENT_BAD, "DCA-TAC-033").getMessage();
+    assertTrue(
+        message.contains("member.OverdueSpecification is a specification over the aggregate in"),
+        message);
+  }
+
+  /** DCA-TAC-034: a factory of one aggregate loose in the model package. */
+  @Test
+  void aFactoryAwayFromItsAggregateIsReported() {
+    String message = Fixtures.violation(PLACEMENT_BAD, "DCA-TAC-034").getMessage();
+    assertTrue(message.contains("model.LoanFactory builds the aggregate in"), message);
   }
 }
