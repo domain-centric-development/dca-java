@@ -4,4 +4,8 @@ import dev.domaincentric.dca.buildingblocks.ddd.tactical.DomainEvent;
 import java.time.Instant;
 import java.util.UUID;
 
-public record LoanOpened(UUID eventId, Instant occurredOn) implements DomainEvent {}
+public record LoanOpened(UUID eventId, Instant occurredOn) implements DomainEvent {
+  public static LoanOpened now() {
+    return new LoanOpened(UUID.randomUUID(), Instant.EPOCH);
+  }
+}

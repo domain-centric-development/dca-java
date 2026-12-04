@@ -16,7 +16,7 @@ public final class Loan extends BaseAggregateRoot<Loan, LoanId> {
   }
 
   public LoanOpened opened() {
-    return new LoanOpened(java.util.UUID.randomUUID(), java.time.Instant.EPOCH);
+    return LoanOpened.now();
   }
 
   public Noted note() {

@@ -1662,8 +1662,19 @@ public final class TacticalPatternRules implements DcaRuleSet {
                               && cut.modelPackageOfLayer(c).isPresent())) {
                 String model = cut.modelPackageOfLayer(event).orElseThrow();
                 java.util.Set<String> raisers = new java.util.TreeSet<>();
-                event.getConstructorCallsToSelf().stream()
-                    .map(call -> call.getOriginOwner())
+                java.util.stream.Stream.concat(
+                        event.getConstructorCallsToSelf().stream().map(c -> c.getOriginOwner()),
+                        event.getMethodCallsToSelf().stream()
+                            .filter(
+                                c ->
+                                    c.getTarget()
+                                        .resolveMember()
+                                        .map(
+                                            m ->
+                                                m.getModifiers().contains(JavaModifier.STATIC)
+                                                    && m.getRawReturnType().equals(event))
+                                        .orElse(false))
+                            .map(c -> c.getOriginOwner()))
                     .filter(origin -> !origin.equals(event))
                     .forEach(
                         origin ->
@@ -1697,7 +1708,8 @@ public final class TacticalPatternRules implements DcaRuleSet {
                 + " domain layer, wherever in that layer they sit.")
         .checking(
             "An aggregate package raises an event when one of its classes - nested classes"
-                + " included - calls a constructor of the event; calls inside the event itself do"
+                + " included - calls a constructor of the event or a static method of the event"
+                + " that returns it; calls inside the event itself do"
                 + " not count, and only aggregate packages of the event's own model package count."
                 + " Raised by one aggregate package, the event sits in it or below it; raised by"
                 + " two or more, it is reported; raised by none - built only by a domain service,"
