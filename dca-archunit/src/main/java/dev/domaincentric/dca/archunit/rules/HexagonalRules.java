@@ -7,14 +7,21 @@ import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaCodeUnit;
 import com.tngtech.archunit.core.domain.JavaFieldAccess;
+import com.tngtech.archunit.core.domain.JavaGenericArrayType;
 import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.domain.JavaMethodCall;
 import com.tngtech.archunit.core.domain.JavaModifier;
+import com.tngtech.archunit.core.domain.JavaParameterizedType;
+import com.tngtech.archunit.core.domain.JavaType;
+import com.tngtech.archunit.core.domain.JavaTypeVariable;
+import com.tngtech.archunit.core.domain.JavaWildcardType;
 import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.ConditionEvents;
 import com.tngtech.archunit.lang.SimpleConditionEvent;
+import dev.domaincentric.dca.archunit.DcaArchitecture;
 import dev.domaincentric.dca.archunit.DcaLayout;
+import dev.domaincentric.dca.archunit.DcaMarker;
 import dev.domaincentric.dca.archunit.DcaMarkers;
 import dev.domaincentric.dca.archunit.DcaRule;
 import dev.domaincentric.dca.archunit.DcaRuleSet;
@@ -60,7 +67,7 @@ public final class HexagonalRules implements DcaRuleSet {
             outputPortImplementationsResideInOutgoingAdapters(),
             claimsOnlyAuthorizationIsDeclaredOnTheRoute(),
             outgoingAdaptersDoNotChangeAggregates(),
-            outputPortsServeOneGroupOfCallers());
+            outputPortsServeOneConcept());
   }
 
   /**
@@ -989,97 +996,205 @@ public final class HexagonalRules implements DcaRuleSet {
         : null;
   }
 
+  /** The roles whose types are the domain's own concepts, the types a port's signatures name. */
+  private static final List<String> DOMAIN_TYPE_ROLES =
+      List.of("aggregateRoot", "owned", "entity", "value", "id", "domainEvent", "specification");
+
   /**
-   * DCA-HEX-022. An output port serves one purpose: its methods, linked by the use cases that call
-   * them, form one connected group. Two groups that no use case links are callers that never share
-   * a method - the port is two ports. Read from the method calls of each use-case class, its
-   * lambdas included; a method no use case calls is not guessed into a group.
+   * DCA-HEX-022. An output port serves one concept: its methods, linked by the domain types their
+   * signatures share, form one connected group. Two groups that share no domain type are two
+   * concepts behind one interface - the port is two ports.
    */
-  public DcaRule outputPortsServeOneGroupOfCallers() {
+  public DcaRule outputPortsServeOneConcept() {
     return DcaRule.check(
             "DCA-HEX-022",
-            "Output ports whose methods split into groups of disjoint callers are two ports",
+            "An output port that serves unrelated concepts is two ports",
             "An output port is one conversation the application holds with the outside - one"
                 + " aggregate's persistence or one external capability. When its methods fall into"
-                + " groups that no use case calls together, the callers never share a method: each"
-                + " group changes for its own callers, every adapter implements both, and every"
-                + " caller depends on methods it does not use. The size of the port is not the"
-                + " signal; the callers are",
+                + " groups whose signatures share no domain type, the port serves unrelated"
+                + " concepts: each group changes for its own concept, every adapter implements"
+                + " both, and every caller depends on a concept it does not use. The size of the"
+                + " port is not the signal; the concepts its signatures name are",
             arch -> {
               DescribedPredicate<JavaClass> outputPort = arch.layout().markers().is("outputPort");
-              DescribedPredicate<JavaClass> useCase = arch.layout().markers().is("useCase");
-              // port -> use case -> called methods
-              java.util.Map<String, java.util.Map<String, java.util.Set<String>>> calls =
-                  new java.util.TreeMap<>();
-              for (JavaClass type : arch.classes()) {
-                if (type.isInterface() || !useCase.test(type)) {
-                  continue;
-                }
-                for (JavaMethodCall call : type.getMethodCallsFromSelf()) {
-                  JavaClass owner = call.getTargetOwner();
-                  if (call.getOrigin().getName().equals("$deserializeLambda$")
-                      || !owner.isInterface()
-                      || !outputPort.test(owner)) {
-                    continue;
-                  }
-                  String method =
-                      call.getName()
-                          + "("
-                          + String.join(
-                              ", ",
-                              call.getTarget().getRawParameterTypes().stream()
-                                  .map(JavaClass::getSimpleName)
-                                  .toList())
-                          + ")";
-                  calls
-                      .computeIfAbsent(owner.getName(), k -> new java.util.TreeMap<>())
-                      .computeIfAbsent(type.getSimpleName(), k -> new java.util.TreeSet<>())
-                      .add(method);
-                }
-              }
+              DescribedPredicate<JavaClass> domainType = domainType(arch);
+              java.util.Set<String> vocabulary = vocabularyPackages(arch.layout().markers());
               List<String> violations = new ArrayList<>();
-              calls.forEach(
-                  (port, callers) -> {
-                    List<String> groups = callerGroups(callers);
-                    if (groups.size() > 1) {
-                      violations.add(
-                          port
-                              + " has "
-                              + groups.size()
-                              + " method groups no use case calls together: "
-                              + String.join("; ", groups));
-                    }
-                  });
+              arch.classes().stream()
+                  .filter(c -> c.isInterface() && outputPort.test(c))
+                  .filter(c -> !vocabulary.contains(c.getPackageName()))
+                  .sorted(java.util.Comparator.comparing(JavaClass::getName))
+                  .forEach(
+                      port -> {
+                        List<String> groups =
+                            conceptGroups(signatureTypes(port, domainType, vocabulary));
+                        if (groups.size() > 1) {
+                          violations.add(
+                              port.getName()
+                                  + " has "
+                                  + groups.size()
+                                  + " method groups that share no domain type: "
+                                  + String.join("; ", groups));
+                        }
+                      });
               if (!violations.isEmpty()) {
                 throw new DcaRuleViolation(
-                    "Output ports whose methods split into groups of disjoint callers are two ports."
-                        + " Fix: split the port along the groups, one port per group, each named"
-                        + " for its purpose.",
+                    "An output port that serves unrelated concepts is two ports. Fix: split the"
+                        + " port along the groups, one port per concept, each named for it.",
                     violations);
               }
             })
         .experimental()
         .selecting(
-            "Every interface anywhere under scan assignable to the output-port role - repositories,"
-                + " stores, event publishers and every other output port alike - with the method"
-                + " calls made on it from non-interface classes assignable to the use-case role,"
-                + " their lambdas included. A call is counted on the type it is made through. Calls"
-                + " from adapters, from tests, from helpers and from classes nested in a use case are"
-                + " not selected.")
+            "Every interface anywhere under scan assignable to the output-port role -"
+                + " repositories, stores, gateways, event publishers and every other output port"
+                + " alike - with its methods, inherited ones included, generic type parameters of"
+                + " its supertypes resolved; static methods and the vocabulary's own interfaces"
+                + " are not selected. The domain types of a method are the types its parameters"
+                + " and its return type name, unwrapped from generic containers and arrays, that"
+                + " sit in the domain layer or carry an aggregate-root, owned, entity, value, id,"
+                + " domain-event or specification role; primitives, strings, JDK and framework"
+                + " types and the vocabulary's own types are none.")
         .checking(
-            "The methods of each port, linked when one use case calls both, form at most one"
-                + " connected group. A port with one calling use case passes; a method no use case"
-                + " calls is in no group; a port only adapters or tests call selects nothing."
-                + " Whether the one group is one purpose, and whether the port mirrors one"
-                + " implementation, is not checked - that is for the review.",
-            "split the port along the groups, one port per group, each named for its purpose");
+            "The methods of each port, linked when their signatures share a domain type, form at"
+                + " most one connected group. A port with one method passes; a method whose"
+                + " signature names no domain type is in no group, it neither links nor splits;"
+                + " overloads naming the same type are linked. Whether the one group is one"
+                + " purpose, and whether the port mirrors one implementation, is not checked -"
+                + " that is for the review.",
+            "split the port along the groups, one port per concept, each named for it");
+  }
+
+  /** Types of the domain: in the domain layer or carrying one of its building-block roles. */
+  private static DescribedPredicate<JavaClass> domainType(DcaArchitecture arch) {
+    DescribedPredicate<JavaClass> inDomain = arch.inDomain();
+    List<DescribedPredicate<JavaClass>> roles =
+        DOMAIN_TYPE_ROLES.stream().map(r -> arch.layout().markers().is(r)).toList();
+    java.util.Set<String> vocabulary = vocabularyPackages(arch.layout().markers());
+    return DescribedPredicate.describe(
+        "domain types",
+        c ->
+            !c.isPrimitive()
+                && !c.isArray()
+                && !vocabulary.contains(c.getPackageName())
+                && !c.getName().startsWith("java.")
+                && !c.getName().startsWith("javax.")
+                && !c.getName().startsWith("jakarta.")
+                && (inDomain.test(c) || roles.stream().anyMatch(r -> r.test(c))));
+  }
+
+  /** The packages of the vocabulary's marker types: its own generic types are no domain types. */
+  private static java.util.Set<String> vocabularyPackages(DcaMarkers markers) {
+    java.util.Set<String> packages = new java.util.TreeSet<>();
+    for (String role : markers.roles().keySet()) {
+      for (String type : markers.marker(role).valuesOf(DcaMarker.Kind.TYPE)) {
+        if (type.contains(".")) {
+          packages.add(type.substring(0, type.lastIndexOf('.')));
+        }
+      }
+    }
+    return packages;
   }
 
   /**
-   * The connected groups of the methods the callers use - two methods are linked when one caller
-   * calls both - each worded with its methods and its callers, in a stable order.
+   * Each method of the port, worded with its parameter types, with the domain types its signature
+   * names. Inherited methods are read with the type arguments the port gives its supertypes.
    */
-  static List<String> callerGroups(java.util.Map<String, java.util.Set<String>> callers) {
+  private static java.util.Map<String, java.util.Set<String>> signatureTypes(
+      JavaClass port, DescribedPredicate<JavaClass> domainType, java.util.Set<String> vocabulary) {
+    java.util.Map<String, java.util.Map<String, JavaType>> bindings = new java.util.HashMap<>();
+    java.util.Deque<JavaClass> todo = new java.util.ArrayDeque<>(List.of(port));
+    bindings.put(port.getName(), java.util.Map.of());
+    java.util.Map<String, java.util.Set<String>> methods = new java.util.TreeMap<>();
+    java.util.Set<String> seen = new java.util.HashSet<>();
+    while (!todo.isEmpty()) {
+      JavaClass type = todo.pop();
+      if (!seen.add(type.getName()) || type.getName().startsWith("java.")) {
+        continue;
+      }
+      java.util.Map<String, JavaType> own = bindings.get(type.getName());
+      for (JavaType supertype : type.getInterfaces()) {
+        JavaClass raw = supertype.toErasure();
+        java.util.Map<String, JavaType> next = new java.util.HashMap<>();
+        if (supertype instanceof JavaParameterizedType parameterized) {
+          List<JavaType> arguments = parameterized.getActualTypeArguments();
+          List<? extends JavaTypeVariable<?>> parameters = raw.getTypeParameters();
+          for (int i = 0; i < Math.min(arguments.size(), parameters.size()); i++) {
+            JavaType argument = arguments.get(i);
+            if (argument instanceof JavaTypeVariable<?> variable
+                && own.containsKey(variable.getName())) {
+              argument = own.get(variable.getName());
+            }
+            next.put(parameters.get(i).getName(), argument);
+          }
+        }
+        bindings.putIfAbsent(raw.getName(), next);
+        todo.add(raw);
+      }
+      for (JavaMethod method : type.getMethods()) {
+        if (method.getModifiers().contains(JavaModifier.STATIC)
+            || method.getModifiers().contains(JavaModifier.SYNTHETIC)) {
+          continue;
+        }
+        java.util.Set<JavaClass> involved = new java.util.LinkedHashSet<>();
+        method.getParameterTypes().forEach(t -> involve(t, own, involved, 0));
+        involve(method.getReturnType(), own, involved, 0);
+        String key =
+            method.getName()
+                + "("
+                + String.join(
+                    ", ", method.getParameterTypes().stream().map(t -> simpleName(t, own)).toList())
+                + ")";
+        java.util.Set<String> types = methods.computeIfAbsent(key, k -> new java.util.TreeSet<>());
+        involved.stream().filter(domainType).map(JavaClass::getSimpleName).forEach(types::add);
+      }
+    }
+    return methods;
+  }
+
+  /** The raw classes a type names - itself, its type arguments, bounds and array components. */
+  private static void involve(
+      JavaType type,
+      java.util.Map<String, JavaType> bindings,
+      java.util.Set<JavaClass> into,
+      int depth) {
+    if (depth > 8) {
+      return;
+    }
+    if (type instanceof JavaTypeVariable<?> variable) {
+      JavaType bound = bindings.get(variable.getName());
+      if (bound != null) {
+        involve(bound, java.util.Map.of(), into, depth + 1);
+      } else {
+        variable.getUpperBounds().forEach(b -> involve(b, bindings, into, depth + 1));
+      }
+    } else if (type instanceof JavaParameterizedType parameterized) {
+      into.add(parameterized.toErasure());
+      parameterized.getActualTypeArguments().forEach(a -> involve(a, bindings, into, depth + 1));
+    } else if (type instanceof JavaWildcardType wildcard) {
+      wildcard.getUpperBounds().forEach(b -> involve(b, bindings, into, depth + 1));
+      wildcard.getLowerBounds().forEach(b -> involve(b, bindings, into, depth + 1));
+    } else if (type instanceof JavaGenericArrayType array) {
+      involve(array.getComponentType(), bindings, into, depth + 1);
+    } else if (type instanceof JavaClass javaClass) {
+      into.add(javaClass.isArray() ? javaClass.getBaseComponentType() : javaClass);
+    }
+  }
+
+  /** A parameter type's simple name, a bound type variable read as its argument. */
+  private static String simpleName(JavaType type, java.util.Map<String, JavaType> bindings) {
+    if (type instanceof JavaTypeVariable<?> variable && bindings.containsKey(variable.getName())) {
+      return bindings.get(variable.getName()).toErasure().getSimpleName();
+    }
+    return type.toErasure().getSimpleName();
+  }
+
+  /**
+   * The connected groups of the methods that name a domain type - two methods are linked when they
+   * name one type - each worded with its methods and the types that hold it together, in a stable
+   * order. Methods naming no domain type are in no group.
+   */
+  static List<String> conceptGroups(java.util.Map<String, java.util.Set<String>> typesOf) {
     java.util.Map<String, String> parent = new java.util.TreeMap<>();
     java.util.function.UnaryOperator<String> find =
         new java.util.function.UnaryOperator<>() {
@@ -1089,34 +1204,40 @@ public final class HexagonalRules implements DcaRuleSet {
             return p.equals(m) ? m : apply(p);
           }
         };
-    callers.values().forEach(methods -> methods.forEach(m -> parent.putIfAbsent(m, m)));
-    callers
-        .values()
-        .forEach(
-            methods -> {
-              String first = methods.iterator().next();
-              methods.forEach(m -> parent.put(find.apply(m), find.apply(first)));
-            });
+    java.util.Map<String, String> firstWith = new java.util.TreeMap<>();
+    typesOf.forEach(
+        (method, types) -> {
+          if (types.isEmpty()) {
+            return;
+          }
+          parent.putIfAbsent(method, method);
+          for (String type : types) {
+            String other = firstWith.putIfAbsent(type, method);
+            if (other != null) {
+              parent.put(find.apply(method), find.apply(other));
+            }
+          }
+        });
     java.util.Map<String, java.util.Set<String>> methodsOf = new java.util.TreeMap<>();
-    java.util.Map<String, java.util.Set<String>> callersOf = new java.util.TreeMap<>();
+    java.util.Map<String, java.util.Set<String>> typesOfGroup = new java.util.TreeMap<>();
     parent
         .keySet()
         .forEach(
-            m -> methodsOf.computeIfAbsent(find.apply(m), k -> new java.util.TreeSet<>()).add(m));
-    callers.forEach(
-        (caller, methods) ->
-            callersOf
-                .computeIfAbsent(
-                    find.apply(methods.iterator().next()), k -> new java.util.TreeSet<>())
-                .add(caller));
+            m -> {
+              String root = find.apply(m);
+              methodsOf.computeIfAbsent(root, k -> new java.util.TreeSet<>()).add(m);
+              typesOfGroup
+                  .computeIfAbsent(root, k -> new java.util.TreeSet<>())
+                  .addAll(typesOf.get(m));
+            });
     List<String> groups = new ArrayList<>();
     methodsOf.forEach(
         (root, methods) ->
             groups.add(
                 "{"
                     + String.join(", ", methods)
-                    + "} called by "
-                    + String.join(", ", callersOf.get(root))));
+                    + "} held by "
+                    + String.join(", ", typesOfGroup.get(root))));
     groups.sort(null);
     return groups;
   }

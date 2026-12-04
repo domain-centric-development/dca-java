@@ -345,30 +345,30 @@ class HexagonalRulesTest {
   }
 
   /**
-   * DCA-HEX-022: the port two groups of use cases call without sharing a method is reported, with
-   * its groups and their callers; the method no use case calls is in no group.
+   * DCA-HEX-022: the port whose methods fall into two groups sharing no domain type is reported,
+   * with each group's methods and the types that hold it; the method naming no domain type is in no
+   * group.
    */
   @Test
-  @DisplayName("DCA-HEX-022 reports an output port whose callers split into disjoint groups")
-  void anOutputPortWithDisjointCallerGroupsIsReported() {
+  @DisplayName("DCA-HEX-022 reports an output port that serves unrelated concepts")
+  void anOutputPortServingUnrelatedConceptsIsReported() {
     String message = Fixtures.failure(FIXTURES + ".godport.bad", "DCA-HEX-022").getMessage();
 
-    assertTrue(message.contains("LoanStore has 2 method groups"), message);
+    assertTrue(message.contains("CustomerPricing has 2 method groups"), message);
     assertTrue(
         message.contains(
-            "{find(String), save(String)} called by OpenLoanUseCase, ReturnLoanUseCase"),
+            "{findCustomer(CustomerId), saveCustomer(Customer)} held by Customer, CustomerId"),
         message);
-    assertTrue(
-        message.contains("{notifyMember(String, String)} called by RemindMemberUseCase"), message);
-    assertTrue(!message.contains("purge"), message);
+    assertTrue(message.contains("{priceOf(String)} held by Price"), message);
+    assertTrue(!message.contains("count"), message);
   }
 
   /**
-   * One group linked by a shared method, a single calling use case, an uncalled method and a port
-   * only an adapter calls all pass.
+   * A repository whose methods all name its aggregate, a port with a method naming no domain type,
+   * overloads of one lookup and a one-method port all pass.
    */
   @Test
-  void oneGroupASingleCallerAnUncalledMethodAndAnAdapterOnlyPortPass() {
+  void oneConceptAnUntypedMethodOverloadsAndAOneMethodPortPass() {
     Fixtures.passes(FIXTURES + ".godport.good", "DCA-HEX-022");
   }
 }
