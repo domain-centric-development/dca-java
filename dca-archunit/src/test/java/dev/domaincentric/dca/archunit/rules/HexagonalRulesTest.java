@@ -365,7 +365,8 @@ class HexagonalRulesTest {
 
   /**
    * A repository whose methods all name its aggregate, a port with a method naming no domain type,
-   * overloads of one lookup and a one-method port all pass.
+   * a carrier whose own identity accessor stands apart and whose parcel collection links with the
+   * parcel, overloads of one lookup and a one-method port all pass.
    */
   @Test
   void oneConceptAnUntypedMethodOverloadsAndAOneMethodPortPass() {

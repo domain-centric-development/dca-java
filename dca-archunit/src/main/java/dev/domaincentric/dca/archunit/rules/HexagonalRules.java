@@ -1027,7 +1027,12 @@ public final class HexagonalRules implements DcaRuleSet {
                   .forEach(
                       port -> {
                         List<String> groups =
-                            conceptGroups(signatureTypes(port, domainType, vocabulary));
+                            conceptGroups(
+                                signatureTypes(
+                                    port,
+                                    domainType,
+                                    arch.layout().markers().is("id"),
+                                    vocabulary));
                         if (groups.size() > 1) {
                           violations.add(
                               port.getName()
@@ -1059,7 +1064,10 @@ public final class HexagonalRules implements DcaRuleSet {
             "The methods of each port, linked when their signatures share a domain type, form at"
                 + " most one connected group. A port with one method passes; a method whose"
                 + " signature names no domain type is in no group, it neither links nor splits;"
-                + " overloads naming the same type are linked. Whether the one group is one"
+                + " overloads naming the same type are linked; a parameterless method naming"
+                + " identities only - the implementation's own identity - is in no group; a"
+                + " first-class collection (a type whose fields hold exactly one other domain"
+                + " type, in a collection or an array) names its element type too. Whether the one group is one"
                 + " purpose, and whether the port mirrors one implementation, is not checked -"
                 + " that is for the review.",
             "split the port along the groups, one port per concept, each named for it");
@@ -1098,22 +1106,61 @@ public final class HexagonalRules implements DcaRuleSet {
 
   /**
    * Each method of the port, worded with its parameter types, with the domain types its signature
-   * names. Inherited methods are read with the type arguments the port gives its supertypes.
+   * names. Inherited methods are read with the type arguments the port gives its supertypes. A
+   * parameterless accessor naming identities only - the implementation's own identity - names none;
+   * a first-class collection names its element type beside itself.
    */
   private static java.util.Map<String, java.util.Set<String>> signatureTypes(
-      JavaClass port, DescribedPredicate<JavaClass> domainType, java.util.Set<String> vocabulary) {
+      JavaClass port,
+      DescribedPredicate<JavaClass> domainType,
+      DescribedPredicate<JavaClass> identity,
+      java.util.Set<String> vocabulary) {
     java.util.Map<String, java.util.Set<String>> methods = new java.util.TreeMap<>();
     involvedBySignature(port)
         .forEach(
-            (key, involved) ->
-                methods.put(
-                    key,
-                    involved.stream()
-                        .filter(domainType)
-                        .map(JavaClass::getSimpleName)
-                        .collect(
-                            java.util.stream.Collectors.toCollection(java.util.TreeSet::new))));
+            (key, involved) -> {
+              java.util.Set<JavaClass> domain = new java.util.LinkedHashSet<>();
+              involved.stream().filter(domainType).forEach(domain::add);
+              if (key.endsWith("()") && !domain.isEmpty() && domain.stream().allMatch(identity)) {
+                domain.clear();
+              }
+              java.util.Set<JavaClass> elements = new java.util.LinkedHashSet<>();
+              domain.forEach(d -> elementOf(d, domainType).ifPresent(elements::add));
+              domain.addAll(elements);
+              methods.put(
+                  key,
+                  domain.stream()
+                      .map(JavaClass::getSimpleName)
+                      .collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new)));
+            });
     return methods;
+  }
+
+  /**
+   * The element type of a first-class collection: a type whose instance fields name exactly one
+   * other domain type, held in a collection or an array.
+   */
+  private static java.util.Optional<JavaClass> elementOf(
+      JavaClass type, DescribedPredicate<JavaClass> domainType) {
+    java.util.Set<JavaClass> named = new java.util.LinkedHashSet<>();
+    boolean collection = false;
+    for (com.tngtech.archunit.core.domain.JavaField field : type.getFields()) {
+      if (field.getModifiers().contains(JavaModifier.STATIC)) {
+        continue;
+      }
+      JavaClass raw = field.getRawType();
+      java.util.Set<JavaClass> involved = new java.util.LinkedHashSet<>();
+      involve(field.getType(), java.util.Map.of(), involved, 0);
+      java.util.Set<JavaClass> domain = new java.util.LinkedHashSet<>();
+      involved.stream().filter(domainType).filter(c -> !c.equals(type)).forEach(domain::add);
+      if (!domain.isEmpty() && (raw.isArray() || raw.isAssignableTo(Iterable.class))) {
+        collection = true;
+      }
+      named.addAll(domain);
+    }
+    return collection && named.size() == 1
+        ? java.util.Optional.of(named.iterator().next())
+        : java.util.Optional.empty();
   }
 
   /**
