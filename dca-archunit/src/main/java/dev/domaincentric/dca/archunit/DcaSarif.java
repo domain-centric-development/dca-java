@@ -397,8 +397,11 @@ public final class DcaSarif {
               new SimpleFileVisitor<>() {
                 @Override
                 public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                  // A directory holding its own .git is another checkout (a worktree, a nested
+                  // repository): its copies of the same classes are not this project's sources.
                   return !dir.equals(root)
-                          && SKIPPED_DIRECTORIES.contains(dir.getFileName().toString())
+                          && (SKIPPED_DIRECTORIES.contains(dir.getFileName().toString())
+                              || Files.exists(dir.resolve(".git")))
                       ? FileVisitResult.SKIP_SUBTREE
                       : FileVisitResult.CONTINUE;
                 }

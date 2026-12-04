@@ -149,6 +149,37 @@ class DcaSarifTest {
         DcaSarif.Settings.resolve(new Properties(), Map.of(), dir).target());
   }
 
+  @Test
+  void aNestedCheckoutIsNotSearchedForSources(@TempDir Path dir) throws Exception {
+    String fixture = "dev/domaincentric/dca/archunit/fixtures/naming/bad";
+    Path source = MODULE.resolve("src/test/java/" + fixture);
+    Files.createDirectories(dir.resolve(".work/tree"));
+    Files.writeString(dir.resolve(".work/tree/.git"), "gitdir: elsewhere");
+    for (String checkout : List.of("", ".work/tree/")) {
+      Path target = dir.resolve(checkout + "src/main/java/" + fixture);
+      try (var files = Files.walk(source)) {
+        for (Path file : files.filter(Files::isRegularFile).toList()) {
+          Path copy = target.resolve(source.relativize(file).toString());
+          Files.createDirectories(copy.getParent());
+          Files.copy(file, copy);
+        }
+      }
+    }
+    DcaRuleSelection selection = DcaRuleSelection.all().onlyIds("DCA-NAM-001");
+    DcaArchitecture architecture =
+        DcaArchitecture.of(
+            DcaLayout.forBasePackage(BAD), new ClassFileImporter().importPackages(BAD));
+    Map<String, DcaRuleOutcome> outcomes = new HashMap<>();
+    for (DcaRule rule : DcaRules.selectFlat(architecture.layout(), selection)) {
+      outcomes.put(rule.id(), DcaRuleExecution.execute(rule, architecture, selection));
+    }
+    String sarif = DcaSarif.render(architecture, selection, outcomes, dir);
+
+    assertFalse(results(sarif).isEmpty(), sarif);
+    assertTrue(
+        results(sarif).stream().allMatch(r -> r.contains("\"uri\": \"src/main/java/")), sarif);
+  }
+
   private static int index(String sarif, String id) {
     List<String> ids = sarif.lines().filter(line -> line.contains("\"shortDescription\"")).toList();
     for (int i = 0; i < ids.size(); i++) {
