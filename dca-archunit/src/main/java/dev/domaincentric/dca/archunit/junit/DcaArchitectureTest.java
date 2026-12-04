@@ -8,16 +8,20 @@ import dev.domaincentric.dca.archunit.DcaRuleOutcome;
 import dev.domaincentric.dca.archunit.DcaRuleSelection;
 import dev.domaincentric.dca.archunit.DcaRuleSet;
 import dev.domaincentric.dca.archunit.DcaRules;
+import dev.domaincentric.dca.archunit.DcaSarif;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DynamicContainer;
 import org.junit.jupiter.api.DynamicNode;
@@ -59,6 +63,13 @@ import org.junit.jupiter.api.TestFactory;
  * DcaRuleSelection#withExperimental()}, {@code dca.rules.experimental=true}); without it each is
  * reported as an aborted test that names the opt-in, the way a switched-off rule is.
  *
+ * <p>After the rules ran — on a green run too — the run is written as SARIF 2.1.0 to {@code
+ * build/dca/rules.sarif} ({@code target/dca/rules.sarif} in a Maven module): every rule of the
+ * catalog with its state in this run, one result per violation. {@code dca.sarif.path}, {@code
+ * dca.sarif.root} and {@code dca.sarif.enabled = false} in {@code dca-archunit.properties}, or the
+ * environment variables {@code DCA_SARIF} (a path, or {@code off}) and {@code DCA_SARIF_ROOT},
+ * change that; see {@link DcaSarif}.
+ *
  * <p>Requires JUnit Jupiter on the test class path (it is a {@code compileOnly} dependency of this
  * library).
  */
@@ -72,6 +83,11 @@ public abstract class DcaArchitectureTest {
       "not run — experimental; opt in with dca.rules.experimental = true or withExperimental()";
 
   private DcaArchitecture architecture;
+
+  /** The outcomes of the rules that ran, by id; written as SARIF once they all ran. */
+  private final Map<String, DcaRuleOutcome> outcomes = new ConcurrentHashMap<>();
+
+  private DcaRuleSelection runSelection;
 
   /** The layout of the project under test. */
   protected abstract DcaLayout layout();
@@ -167,6 +183,8 @@ public abstract class DcaArchitectureTest {
   Stream<DynamicNode> dcaRules() {
     DcaArchitecture arch = architecture();
     DcaRuleSelection selection = selection();
+    runSelection = selection;
+    outcomes.clear();
     var selectedRules = rules();
     List<DcaRule> released =
         selectedRules.stream().filter(r -> r.maturity() == DcaRule.Maturity.RELEASED).toList();
@@ -305,6 +323,7 @@ public abstract class DcaArchitectureTest {
             Assumptions.abort(EXPERIMENTAL_NOT_RUN);
           }
           DcaRuleOutcome outcome = DcaRuleExecution.execute(rule, arch, selection);
+          outcomes.put(rule.id(), outcome);
           switch (outcome.status()) {
             case FAILED -> throw new AssertionError(outcome.message());
             case WARNED -> Assumptions.abort("WARNING — " + outcome.message());
@@ -319,6 +338,23 @@ public abstract class DcaArchitectureTest {
             }
           }
         });
+  }
+
+  /**
+   * Writes the run as SARIF. JUnit calls it once the dynamic tests of {@link #dcaRules()} have all
+   * run, so the file holds every rule's outcome.
+   */
+  @AfterEach
+  void writeSarif() {
+    if (runSelection == null) {
+      return;
+    }
+    DcaSarif.write(
+        DcaSarif.Settings.resolve(classpathProperties(), System.getenv(), Path.of("")),
+        architecture(),
+        runSelection,
+        Map.copyOf(outcomes));
+    runSelection = null;
   }
 
   /** Bridges the older {@link #excludedRuleIds()} hook onto the selection. */

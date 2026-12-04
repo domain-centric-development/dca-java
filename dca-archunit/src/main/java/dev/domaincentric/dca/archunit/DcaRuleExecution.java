@@ -56,11 +56,13 @@ public final class DcaRuleExecution {
       return new DcaRuleOutcome(
           rule.id(),
           DcaRuleOutcome.Status.PASSED,
-          observed.isEmpty() ? null : withRuleId(String.join("\n", observed), rule.id()));
+          observed.isEmpty() ? null : withRuleId(String.join("\n", observed), rule.id()),
+          observed);
     }
 
     List<Pattern> ignored = compile(selection.ignoredViolationPatterns(rule.id()));
-    Optional<String> violations = evaluate(rule, architecture, selection, ignored);
+    List<String> lines = new ArrayList<>();
+    Optional<String> violations = evaluate(rule, architecture, selection, ignored, lines);
     if (violations.isEmpty()) {
       return new DcaRuleOutcome(rule.id(), DcaRuleOutcome.Status.PASSED, null);
     }
@@ -75,16 +77,20 @@ public final class DcaRuleExecution {
             withReason(withRemedy(violations.get(), rule.remedy()), selection.reasonFor(rule.id())),
             rule.id());
     return severity == DcaSeverity.WARN
-        ? new DcaRuleOutcome(rule.id(), DcaRuleOutcome.Status.WARNED, message)
-        : new DcaRuleOutcome(rule.id(), DcaRuleOutcome.Status.FAILED, message);
+        ? new DcaRuleOutcome(rule.id(), DcaRuleOutcome.Status.WARNED, message, lines)
+        : new DcaRuleOutcome(rule.id(), DcaRuleOutcome.Status.FAILED, message, lines);
   }
 
-  /** The violation report, or empty when the rule holds. */
+  /**
+   * The violation report, or empty when the rule holds; the single violations are added to {@code
+   * lines}.
+   */
   private static Optional<String> evaluate(
       DcaRule rule,
       DcaArchitecture architecture,
       DcaRuleSelection selection,
-      List<Pattern> ignored) {
+      List<Pattern> ignored,
+      List<String> lines) {
     Optional<ArchRule> archRule = rule.archRule(architecture);
     boolean frozen = selection.isFrozen(rule.id());
 
@@ -96,7 +102,7 @@ public final class DcaRuleExecution {
                 + " cannot be frozen: it runs several checks internally and has no single ArchUnit"
                 + " rule to build a baseline from. Lower it to WARN instead.");
       }
-      return runAndCatch(rule, architecture, ignored);
+      return runAndCatch(rule, architecture, ignored, lines);
     }
 
     // The rule is evaluated once, with an empty selection forbidden: a rule that selected nothing
@@ -119,42 +125,57 @@ public final class DcaRuleExecution {
     if (!ignored.isEmpty()) {
       result = result.filterDescriptionsMatching(description -> !matchesAny(description, ignored));
     }
-    return result.hasViolation()
-        ? Optional.of(result.getFailureReport().toString())
-        : Optional.empty();
+    if (!result.hasViolation()) {
+      return Optional.empty();
+    }
+    lines.addAll(result.getFailureReport().getDetails());
+    return Optional.of(result.getFailureReport().toString());
   }
 
   /** Fallback for rules that run their checks themselves. */
   private static Optional<String> runAndCatch(
-      DcaRule rule, DcaArchitecture architecture, List<Pattern> ignored) {
+      DcaRule rule, DcaArchitecture architecture, List<Pattern> ignored, List<String> found) {
     try {
       rule.check(architecture);
       return Optional.empty();
     } catch (DcaRuleViolation violation) {
-      if (ignored.isEmpty()) {
-        return Optional.of(violation.getMessage());
-      }
       List<String> remaining =
           violation.violations().stream().filter(v -> !matchesAny(v, ignored)).toList();
-      return remaining.isEmpty()
-          ? Optional.empty()
-          : Optional.of(violation.retaining(remaining).getMessage());
+      if (remaining.isEmpty() && !violation.violations().isEmpty()) {
+        return Optional.empty();
+      }
+      found.addAll(remaining.isEmpty() ? List.of(violation.header()) : remaining);
+      return Optional.of(
+          ignored.isEmpty() ? violation.getMessage() : violation.retaining(remaining).getMessage());
     } catch (AssertionError violation) {
       // A rule that delegates to several ArchUnit rules: filter the report's lines instead.
       String message =
           violation.getMessage() == null ? violation.toString() : violation.getMessage();
-      if (ignored.isEmpty()) {
-        return Optional.of(message);
-      }
       List<String> lines = new ArrayList<>(List.of(message.split("\n", -1)));
       String header = lines.isEmpty() ? "" : lines.remove(0);
-      lines.removeIf(line -> matchesAny(line, ignored));
-      if (lines.stream().allMatch(String::isBlank)) {
-        return Optional.empty();
+      lines.removeIf(line -> line.isBlank() || matchesAny(line, ignored) || isReportFrame(line));
+      if (lines.isEmpty()) {
+        if (!ignored.isEmpty()) {
+          return Optional.empty();
+        }
+        found.add(header);
+        return Optional.of(message);
+      }
+      found.addAll(lines);
+      if (ignored.isEmpty()) {
+        return Optional.of(message);
       }
       lines.add(0, header);
       return Optional.of(String.join("\n", lines));
     }
+  }
+
+  /** A line of ArchUnit's report that frames the violations instead of being one. */
+  private static boolean isReportFrame(String line) {
+    String trimmed = line.trim();
+    return trimmed.startsWith("Architecture Violation [")
+        || trimmed.startsWith("Rule '")
+        || trimmed.startsWith("Violations found:");
   }
 
   /**

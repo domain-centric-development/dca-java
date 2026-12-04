@@ -47,3 +47,8 @@ tasks.register<JavaExec>("rulesCatalog") {
     systemProperty("dca.catalog.version", project.version.toString())
     args(rootProject.layout.projectDirectory.asFile.absolutePath)
 }
+
+// The SARIF writer names the library version it ran; the jar carries it in its manifest.
+tasks.named<Jar>("jar") { manifest { attributes("Implementation-Version" to archunitVersion) } }
+
+tasks.withType<Test>().configureEach { systemProperty("dca.catalog.version", archunitVersion) }

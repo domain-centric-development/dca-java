@@ -313,6 +313,23 @@ DcaArchitecture arch = DcaArchitecture.load(DcaLayout.forBasePackage("com.acme.s
 DcaRules.checkAll(arch);                       // or checkAll(arch, selection) with a selection
 ```
 
+### 7. The run as a file — SARIF
+
+After the rules ran, `DcaArchitectureTest` writes the run as SARIF 2.1.0 to `build/dca/rules.sarif`
+(`target/dca/rules.sarif` in a Maven module) — on a green run too, because which rules ran is part of the answer.
+Every rule of the catalog is listed with its `state` in this run (`enabled`, `disabled`, `experimental-off`), every
+violation is one result with its DCA id, level and source file relative to the project root (the nearest directory
+holding `.git`), with the line where the violation names one. A CI step, a code-scanning view or a delivery pipeline
+reads this file instead of the test report.
+
+```properties
+dca.sarif.path=build/reports/dca.sarif   # another place
+dca.sarif.root=..                        # paths relative to another root
+dca.sarif.enabled=false                  # write nothing
+```
+
+`DCA_SARIF` (a path, or `off`) and `DCA_SARIF_ROOT` in the environment beat the file.
+
 ## The smallest DCA
 
 Nothing in the catalog fires on a concept the project has not declared: a rule with an empty

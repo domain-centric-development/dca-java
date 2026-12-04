@@ -110,7 +110,7 @@ public final class RuleCatalog {
    * rule text belongs to. The Gradle task passes the artifact's version; a run without it says so
    * rather than inventing a number.
    */
-  private static String version() {
+  public static String version() {
     String configured = System.getProperty("dca.catalog.version");
     if (configured != null && !configured.isBlank()) {
       return configured;

@@ -4,6 +4,18 @@ All notable changes to this artifact. Format: [Keep a Changelog](https://keepach
 
 ## [Unreleased]
 
+### Added
+
+**The run as SARIF.** After its rules ran — on a green run too — `DcaArchitectureTest` writes the run as SARIF 2.1.0
+to `build/dca/rules.sarif` (`target/dca/rules.sarif` in a Maven module): every rule of the catalog with `set`,
+`maturity`, `status` and its `state` in this run (`enabled`, `disabled`, `experimental-off`), the SARIF
+`ruleConfigurationOverrides` for rules switched or lowered, and one result per violation with the DCA id, a level
+(`error` fails the run, `warning` lowered, `note` an informational observation), the violation's text and its source
+file relative to the project root, with the line where the violation names one. `dca.sarif.path`, `dca.sarif.root`
+and `dca.sarif.enabled` in `dca-archunit.properties`, or `DCA_SARIF` (a path or `off`) and `DCA_SARIF_ROOT`,
+configure it. `DcaSarif` renders and writes it outside JUnit; `DcaRuleOutcome.violations()` carries the single
+violations. No new dependency.
+
 ## [0.14.0] - 2026-11-26
 
 ### Added
