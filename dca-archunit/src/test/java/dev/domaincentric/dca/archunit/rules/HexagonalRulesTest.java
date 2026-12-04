@@ -37,7 +37,9 @@ class HexagonalRulesTest {
         // negative fixture in .hexagonal.portplace
         "DCA-HEX-019",
         // informational diagnostic, never fails; observed in .hexagonal.authorization
-        "DCA-HEX-020");
+        "DCA-HEX-020",
+        // negative fixture in .hexagonal.godport
+        "DCA-HEX-022");
   }
 
   /**
@@ -340,5 +342,33 @@ class HexagonalRulesTest {
   @Test
   void anOutgoingAdapterThatOnlyReadsPasses() {
     Fixtures.passes(FIXTURES + ".good", "DCA-HEX-021");
+  }
+
+  /**
+   * DCA-HEX-022: the port two groups of use cases call without sharing a method is reported, with
+   * its groups and their callers; the method no use case calls is in no group.
+   */
+  @Test
+  @DisplayName("DCA-HEX-022 reports an output port whose callers split into disjoint groups")
+  void anOutputPortWithDisjointCallerGroupsIsReported() {
+    String message = Fixtures.failure(FIXTURES + ".godport.bad", "DCA-HEX-022").getMessage();
+
+    assertTrue(message.contains("LoanStore has 2 method groups"), message);
+    assertTrue(
+        message.contains(
+            "{find(String), save(String)} called by OpenLoanUseCase, ReturnLoanUseCase"),
+        message);
+    assertTrue(
+        message.contains("{notifyMember(String, String)} called by RemindMemberUseCase"), message);
+    assertTrue(!message.contains("purge"), message);
+  }
+
+  /**
+   * One group linked by a shared method, a single calling use case, an uncalled method and a port
+   * only an adapter calls all pass.
+   */
+  @Test
+  void oneGroupASingleCallerAnUncalledMethodAndAnAdapterOnlyPortPass() {
+    Fixtures.passes(FIXTURES + ".godport.good", "DCA-HEX-022");
   }
 }

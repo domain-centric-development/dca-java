@@ -59,7 +59,8 @@ public final class HexagonalRules implements DcaRuleSet {
             controllersResideInIncomingAdapters(),
             outputPortImplementationsResideInOutgoingAdapters(),
             claimsOnlyAuthorizationIsDeclaredOnTheRoute(),
-            outgoingAdaptersDoNotChangeAggregates());
+            outgoingAdaptersDoNotChangeAggregates(),
+            outputPortsServeOneGroupOfCallers());
   }
 
   /**
@@ -986,5 +987,137 @@ public final class HexagonalRules implements DcaRuleSet {
     return call.getTarget().getRawReturnType().getName().equals("void")
         ? "returns void and changes its state"
         : null;
+  }
+
+  /**
+   * DCA-HEX-022. An output port serves one purpose: its methods, linked by the use cases that call
+   * them, form one connected group. Two groups that no use case links are callers that never share
+   * a method - the port is two ports. Read from the method calls of each use-case class, its
+   * lambdas included; a method no use case calls is not guessed into a group.
+   */
+  public DcaRule outputPortsServeOneGroupOfCallers() {
+    return DcaRule.check(
+            "DCA-HEX-022",
+            "Output ports whose methods split into groups of disjoint callers are two ports",
+            "An output port is one conversation the application holds with the outside - one"
+                + " aggregate's persistence or one external capability. When its methods fall into"
+                + " groups that no use case calls together, the callers never share a method: each"
+                + " group changes for its own callers, every adapter implements both, and every"
+                + " caller depends on methods it does not use. The size of the port is not the"
+                + " signal; the callers are",
+            arch -> {
+              DescribedPredicate<JavaClass> outputPort = arch.layout().markers().is("outputPort");
+              DescribedPredicate<JavaClass> useCase = arch.layout().markers().is("useCase");
+              // port -> use case -> called methods
+              java.util.Map<String, java.util.Map<String, java.util.Set<String>>> calls =
+                  new java.util.TreeMap<>();
+              for (JavaClass type : arch.classes()) {
+                if (type.isInterface() || !useCase.test(type)) {
+                  continue;
+                }
+                for (JavaMethodCall call : type.getMethodCallsFromSelf()) {
+                  JavaClass owner = call.getTargetOwner();
+                  if (call.getOrigin().getName().equals("$deserializeLambda$")
+                      || !owner.isInterface()
+                      || !outputPort.test(owner)) {
+                    continue;
+                  }
+                  String method =
+                      call.getName()
+                          + "("
+                          + String.join(
+                              ", ",
+                              call.getTarget().getRawParameterTypes().stream()
+                                  .map(JavaClass::getSimpleName)
+                                  .toList())
+                          + ")";
+                  calls
+                      .computeIfAbsent(owner.getName(), k -> new java.util.TreeMap<>())
+                      .computeIfAbsent(type.getSimpleName(), k -> new java.util.TreeSet<>())
+                      .add(method);
+                }
+              }
+              List<String> violations = new ArrayList<>();
+              calls.forEach(
+                  (port, callers) -> {
+                    List<String> groups = callerGroups(callers);
+                    if (groups.size() > 1) {
+                      violations.add(
+                          port
+                              + " has "
+                              + groups.size()
+                              + " method groups no use case calls together: "
+                              + String.join("; ", groups));
+                    }
+                  });
+              if (!violations.isEmpty()) {
+                throw new DcaRuleViolation(
+                    "Output ports whose methods split into groups of disjoint callers are two ports."
+                        + " Fix: split the port along the groups, one port per group, each named"
+                        + " for its purpose.",
+                    violations);
+              }
+            })
+        .experimental()
+        .selecting(
+            "Every interface anywhere under scan assignable to the output-port role - repositories,"
+                + " stores, event publishers and every other output port alike - with the method"
+                + " calls made on it from non-interface classes assignable to the use-case role,"
+                + " their lambdas included. A call is counted on the type it is made through. Calls"
+                + " from adapters, from tests, from helpers and from classes nested in a use case are"
+                + " not selected.")
+        .checking(
+            "The methods of each port, linked when one use case calls both, form at most one"
+                + " connected group. A port with one calling use case passes; a method no use case"
+                + " calls is in no group; a port only adapters or tests call selects nothing."
+                + " Whether the one group is one purpose, and whether the port mirrors one"
+                + " implementation, is not checked - that is for the review.",
+            "split the port along the groups, one port per group, each named for its purpose");
+  }
+
+  /**
+   * The connected groups of the methods the callers use - two methods are linked when one caller
+   * calls both - each worded with its methods and its callers, in a stable order.
+   */
+  static List<String> callerGroups(java.util.Map<String, java.util.Set<String>> callers) {
+    java.util.Map<String, String> parent = new java.util.TreeMap<>();
+    java.util.function.UnaryOperator<String> find =
+        new java.util.function.UnaryOperator<>() {
+          @Override
+          public String apply(String m) {
+            String p = parent.get(m);
+            return p.equals(m) ? m : apply(p);
+          }
+        };
+    callers.values().forEach(methods -> methods.forEach(m -> parent.putIfAbsent(m, m)));
+    callers
+        .values()
+        .forEach(
+            methods -> {
+              String first = methods.iterator().next();
+              methods.forEach(m -> parent.put(find.apply(m), find.apply(first)));
+            });
+    java.util.Map<String, java.util.Set<String>> methodsOf = new java.util.TreeMap<>();
+    java.util.Map<String, java.util.Set<String>> callersOf = new java.util.TreeMap<>();
+    parent
+        .keySet()
+        .forEach(
+            m -> methodsOf.computeIfAbsent(find.apply(m), k -> new java.util.TreeSet<>()).add(m));
+    callers.forEach(
+        (caller, methods) ->
+            callersOf
+                .computeIfAbsent(
+                    find.apply(methods.iterator().next()), k -> new java.util.TreeSet<>())
+                .add(caller));
+    List<String> groups = new ArrayList<>();
+    methodsOf.forEach(
+        (root, methods) ->
+            groups.add(
+                "{"
+                    + String.join(", ", methods)
+                    + "} called by "
+                    + String.join(", ", callersOf.get(root))));
+    groups.sort(null);
+    return groups;
   }
 }

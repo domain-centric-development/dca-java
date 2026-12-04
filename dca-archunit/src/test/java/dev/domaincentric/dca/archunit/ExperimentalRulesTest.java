@@ -59,6 +59,7 @@ class ExperimentalRulesTest {
             "DCA-HEX-019",
             "DCA-HEX-020",
             "DCA-HEX-021",
+            "DCA-HEX-022",
             "DCA-TAC-024",
             "DCA-TAC-025",
             "DCA-TAC-026",
