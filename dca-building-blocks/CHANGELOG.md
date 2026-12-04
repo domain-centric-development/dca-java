@@ -4,6 +4,16 @@ All notable changes to this artifact. Format: [Keep a Changelog](https://keepach
 
 ## [Unreleased]
 
+### Added
+
+- Specification combinators: `Specification<T>` gains the default methods `and`, `or`, `not` and the static
+  factories `allOf(List)`, `anyOf(List)`. They build the records `AndSpecification`, `OrSpecification`,
+  `NotSpecification`, `AllOfSpecification` and `AnyOfSpecification`, the permitted types of the sealed
+  `CompositeSpecification<T>`. The combinators are inspectable data holding their operands, so an outgoing adapter
+  walks the tree and translates it into a query — the composites generically, each leaf type by a mapping it owns.
+  There is no lambda-based factory: a leaf is a domain type whose state is values. A project no longer writes its own
+  combinators in a shared kernel. Decided on 2026-12-04.
+
 ### Changed — documentation
 
 - `DomainGateway` names its callers: a domain service, the application (a use case), or a model method that

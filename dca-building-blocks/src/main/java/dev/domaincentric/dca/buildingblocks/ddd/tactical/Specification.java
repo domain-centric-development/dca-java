@@ -1,5 +1,7 @@
 package dev.domaincentric.dca.buildingblocks.ddd.tactical;
 
+import java.util.List;
+
 /**
  * Marker interface for Specifications.
  *
@@ -32,12 +34,23 @@ package dev.domaincentric.dca.buildingblocks.ddd.tactical;
  *   public boolean isSatisfiedBy(Product product) {
  *     return product.isAvailable();
  *   }
- *
- *   public Specification<Product> and(Specification<Product> other) {
- *     return candidate -> isSatisfiedBy(candidate) && other.isSatisfiedBy(candidate);
- *   }
  * }
+ *
+ * Specification<Product> sellable =
+ *     new ProductAvailabilitySpecification().and(new PricedSpecification().not());
  * }</pre>
+ *
+ * <p><b>Combinators:</b> {@link #and(Specification)}, {@link #or(Specification)}, {@link #not()},
+ * {@link #allOf(List)} and {@link #anyOf(List)} build the {@link CompositeSpecification} types
+ * {@link AndSpecification}, {@link OrSpecification}, {@link NotSpecification}, {@link
+ * AllOfSpecification} and {@link AnyOfSpecification}. They are generic, carry no domain meaning and
+ * are inspectable data, so a domain model never declares its own.
+ *
+ * <p><b>Translation:</b> a specification exists so an outgoing adapter can translate it into a
+ * query. The adapter walks the tree — the composites generically, each leaf type by a mapping it
+ * owns — and refuses a leaf it cannot translate. A leaf is therefore a domain type whose state is
+ * values (value objects, ids), never a lambda: a lambda cannot reach the database. The building
+ * blocks offer no lambda-based factory.
  *
  * <p><b>Pattern:</b> the interface is generic in the candidate type; {@link #isSatisfiedBy(Object)}
  * evaluates the specification for one candidate.
@@ -55,4 +68,29 @@ package dev.domaincentric.dca.buildingblocks.ddd.tactical;
 public interface Specification<T> {
   /** Whether the candidate satisfies this specification. */
   boolean isSatisfiedBy(T candidate);
+
+  /** A specification satisfied when this one and {@code other} are both satisfied. */
+  default Specification<T> and(Specification<T> other) {
+    return new AndSpecification<>(this, other);
+  }
+
+  /** A specification satisfied when this one or {@code other} is satisfied. */
+  default Specification<T> or(Specification<T> other) {
+    return new OrSpecification<>(this, other);
+  }
+
+  /** A specification satisfied when this one is not. */
+  default Specification<T> not() {
+    return new NotSpecification<>(this);
+  }
+
+  /** A specification satisfied when every operand is satisfied; with none, always satisfied. */
+  static <T> Specification<T> allOf(List<? extends Specification<T>> operands) {
+    return new AllOfSpecification<>(List.copyOf(operands));
+  }
+
+  /** A specification satisfied when at least one operand is satisfied; with none, never. */
+  static <T> Specification<T> anyOf(List<? extends Specification<T>> operands) {
+    return new AnyOfSpecification<>(List.copyOf(operands));
+  }
 }
