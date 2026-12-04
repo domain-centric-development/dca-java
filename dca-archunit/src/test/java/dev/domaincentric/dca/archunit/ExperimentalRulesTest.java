@@ -71,6 +71,7 @@ class ExperimentalRulesTest {
             "DCA-TAC-032",
             "DCA-TAC-033",
             "DCA-TAC-034",
+            "DCA-TAC-035",
             "DCA-MAP-014",
             "DCA-ADV-021",
             "DCA-USE-018",

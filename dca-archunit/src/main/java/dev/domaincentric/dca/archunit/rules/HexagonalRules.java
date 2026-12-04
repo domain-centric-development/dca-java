@@ -1102,10 +1102,30 @@ public final class HexagonalRules implements DcaRuleSet {
    */
   private static java.util.Map<String, java.util.Set<String>> signatureTypes(
       JavaClass port, DescribedPredicate<JavaClass> domainType, java.util.Set<String> vocabulary) {
+    java.util.Map<String, java.util.Set<String>> methods = new java.util.TreeMap<>();
+    involvedBySignature(port)
+        .forEach(
+            (key, involved) ->
+                methods.put(
+                    key,
+                    involved.stream()
+                        .filter(domainType)
+                        .map(JavaClass::getSimpleName)
+                        .collect(
+                            java.util.stream.Collectors.toCollection(java.util.TreeSet::new))));
+    return methods;
+  }
+
+  /**
+   * Each non-static method of an interface, inherited ones included, worded with its parameter
+   * types, with the raw classes its parameter and return types name - unwrapped from generic
+   * arguments and arrays, the type arguments the interface gives its supertypes resolved.
+   */
+  static java.util.Map<String, java.util.Set<JavaClass>> involvedBySignature(JavaClass port) {
     java.util.Map<String, java.util.Map<String, JavaType>> bindings = new java.util.HashMap<>();
     java.util.Deque<JavaClass> todo = new java.util.ArrayDeque<>(List.of(port));
     bindings.put(port.getName(), java.util.Map.of());
-    java.util.Map<String, java.util.Set<String>> methods = new java.util.TreeMap<>();
+    java.util.Map<String, java.util.Set<JavaClass>> methods = new java.util.TreeMap<>();
     java.util.Set<String> seen = new java.util.HashSet<>();
     while (!todo.isEmpty()) {
       JavaClass type = todo.pop();
@@ -1145,8 +1165,7 @@ public final class HexagonalRules implements DcaRuleSet {
                 + String.join(
                     ", ", method.getParameterTypes().stream().map(t -> simpleName(t, own)).toList())
                 + ")";
-        java.util.Set<String> types = methods.computeIfAbsent(key, k -> new java.util.TreeSet<>());
-        involved.stream().filter(domainType).map(JavaClass::getSimpleName).forEach(types::add);
+        methods.computeIfAbsent(key, k -> new java.util.LinkedHashSet<>()).addAll(involved);
       }
     }
     return methods;

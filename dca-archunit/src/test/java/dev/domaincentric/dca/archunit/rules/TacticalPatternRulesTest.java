@@ -28,7 +28,7 @@ class TacticalPatternRulesTest {
   void ruleSetHasStableShape() {
     TacticalPatternRules set = new TacticalPatternRules(DcaLayout.forBasePackage(GOOD));
     assertEquals("tactical", set.name());
-    assertEquals(33, set.rules().size());
+    assertEquals(34, set.rules().size());
     Fixtures.assertIdsAreSequential(set, "TAC");
   }
 
@@ -50,7 +50,9 @@ class TacticalPatternRulesTest {
         // experimental; fixtures in .tactical.modelplacement
         "DCA-TAC-032",
         "DCA-TAC-033",
-        "DCA-TAC-034");
+        "DCA-TAC-034",
+        // experimental; fixtures in .tactical.rootports
+        "DCA-TAC-035");
   }
 
   /** Every tactical rule has a negative fixture. */
@@ -75,7 +77,9 @@ class TacticalPatternRulesTest {
         // experimental; fixtures in .tactical.modelplacement
         "DCA-TAC-032",
         "DCA-TAC-033",
-        "DCA-TAC-034");
+        "DCA-TAC-034",
+        // experimental; fixtures in .tactical.rootports
+        "DCA-TAC-035");
   }
 
   @Test
@@ -490,5 +494,29 @@ class TacticalPatternRulesTest {
   void aFactoryAwayFromItsAggregateIsReported() {
     String message = Fixtures.violation(PLACEMENT_BAD, "DCA-TAC-034").getMessage();
     assertTrue(message.contains("model.LoanFactory builds the aggregate in"), message);
+  }
+
+  private static final String ROOT_PORTS_GOOD = Fixtures.ROOT + ".tactical.rootports.good";
+  private static final String ROOT_PORTS_BAD = Fixtures.ROOT + ".tactical.rootports.bad";
+
+  /** DCA-TAC-035: a repository, a gateway taking the root's id, a read-model store. */
+  @Test
+  void theRepositoryAloneCarryingItsRootPasses() {
+    Fixtures.passes(ROOT_PORTS_GOOD, "DCA-TAC-035");
+  }
+
+  /** DCA-TAC-035: two repositories for one root; a repository and a store saving one root. */
+  @Test
+  void aRootCarriedBySeveralPortsIsReported() {
+    String message = Fixtures.violation(ROOT_PORTS_BAD, "DCA-TAC-035").getMessage();
+    assertTrue(
+        message.contains("loan.Loan is taken or returned by 2 output ports:")
+            && message.contains("shared.LoanArchive")
+            && message.contains("shared.LoanRepository"),
+        message);
+    assertTrue(
+        message.contains("member.Member is taken or returned by 2 output ports:")
+            && message.contains("shared.MemberSnapshotStore"),
+        message);
   }
 }

@@ -80,7 +80,8 @@ public final class TacticalPatternRules implements DcaRuleSet {
             modelPackageDependsOnNoSubPackage(),
             domainEventsLiveWithTheAggregateThatRaisesThem(),
             specificationsLiveWithTheirAggregate(),
-            factoriesLiveWithTheirAggregate());
+            factoriesLiveWithTheirAggregate(),
+            aggregateRootsAreCarriedByTheirRepositoryOnly());
   }
 
   @Override
@@ -1811,6 +1812,82 @@ public final class TacticalPatternRules implements DcaRuleSet {
                 + " that package or below it; building two or more, or none, it is not checked. An"
                 + " empty selection passes.",
             "move the factory into the package of the aggregate it builds");
+  }
+
+  /**
+   * DCA-TAC-035. An aggregate root is saved or returned whole by exactly one output port - its
+   * repository. Ids and values of the root may appear in any port.
+   */
+  public DcaRule aggregateRootsAreCarriedByTheirRepositoryOnly() {
+    return DcaRule.check(
+            "DCA-TAC-035",
+            "An aggregate root is taken or returned whole by its repository only",
+            "The repository is the one way an aggregate enters and leaves the store, so its"
+                + " invariants hold across one transaction boundary. A second port that takes or"
+                + " returns the root whole - another repository, a store, a gateway - is a second"
+                + " writer or reader of the same consistency boundary: the two drift apart and the"
+                + " aggregate is persisted twice. Other ports carry the root's id or the values"
+                + " they need",
+            arch -> {
+              DcaMarkers markers = arch.layout().markers();
+              DescribedPredicate<JavaClass> outputPort = markers.is("outputPort");
+              DescribedPredicate<JavaClass> repository = markers.is("repository");
+              java.util.Map<String, java.util.Set<String>> portsOf = new java.util.TreeMap<>();
+              java.util.Set<String> repositories = new java.util.HashSet<>();
+              arch.classes().stream()
+                  .filter(c -> c.isInterface() && outputPort.test(c))
+                  .forEach(
+                      port -> {
+                        if (repository.test(port)) {
+                          repositories.add(port.getName());
+                        }
+                        HexagonalRules.involvedBySignature(port).values().stream()
+                            .flatMap(java.util.Set::stream)
+                            .filter(c -> !c.isInterface() && isConcreteAggregateRoot(c, markers))
+                            .forEach(
+                                root ->
+                                    portsOf
+                                        .computeIfAbsent(
+                                            root.getName(), k -> new java.util.TreeSet<>())
+                                        .add(port.getName()));
+                      });
+              List<String> violations = new ArrayList<>();
+              portsOf.forEach(
+                  (root, ports) -> {
+                    if (ports.size() > 1) {
+                      violations.add(
+                          root
+                              + " is taken or returned by "
+                              + ports.size()
+                              + " output ports: "
+                              + String.join(", ", ports));
+                    } else if (!repositories.contains(ports.iterator().next())) {
+                      violations.add(
+                          root
+                              + " is taken or returned by "
+                              + ports.iterator().next()
+                              + ", which is no repository");
+                    }
+                  });
+              fail(
+                  "An aggregate root must be taken or returned whole by its repository only.",
+                  violations);
+            })
+        .experimental()
+        .selecting(
+            "Every interface anywhere under scan assignable to the output-port role - repositories,"
+                + " stores, gateways and every other output port alike - with its methods,"
+                + " inherited ones included, the type arguments it gives its supertypes resolved;"
+                + " static methods are not selected.")
+        .checking(
+            "For each concrete class assignable to the aggregate-root role, the output ports whose"
+                + " method parameter types or return types name it - the type itself, an array of"
+                + " it or a generic argument at any depth, so Optional and List count - are at"
+                + " most one, and that one is assignable to the repository role. The root's id,"
+                + " its values and read models are other types and pass in any port. The message"
+                + " names the root and every port that carries it. An empty selection passes.",
+            "keep the root in its repository; give the other port the root's id or the values it"
+                + " needs");
   }
 
   private static void placeWithTheOneAggregate(

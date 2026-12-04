@@ -603,3 +603,11 @@ declared-method parameter types and supertype type arguments; 034 "of" = roots i
 any generic depth; exactly one aggregate package → sits there, else not checked. TAC-028/030 rationale updated:
 events now live in aggregate packages. No released rule pins events to an `event` package (ADV-002 requires the
 domain layer only). Fixtures `tactical.modelplacement.good|bad`.
+
+## 2026-12-04 — DCA-TAC-035: an aggregate root is taken or returned whole by its repository only (WP-247)
+
+Experimental, same id in `dca-dotnet`, `dca-rust`, `dca-python`. Selection: every interface with the output-port role,
+any kind. For each concrete aggregate root, the ports whose method parameter or return types name it (unwrapped from
+generic arguments and arrays, inherited methods with the port's type arguments resolved — the traversal DCA-HEX-022
+uses) are at most one and that one has the repository role. Ids, values and read models are other types and pass.
+Fixtures `tactical.rootports.good|bad`.
