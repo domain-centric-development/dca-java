@@ -87,8 +87,8 @@ class OnionRulesTest {
 
   @Test
   @DisplayName(
-      "DCA-ONI-005 passes a domain handed its instant and clock, an in-memory reader and a use case"
-          + " that reads the system clock")
+      "DCA-ONI-005 passes a domain handed its instant and clock, a URI, an in-memory reader and a use"
+          + " case that reads the system clock")
   void aDomainThatReachesNothingOutsidePasses() {
     Fixtures.passes(OUTSIDE + ".good", "DCA-ONI-005");
   }
@@ -109,6 +109,8 @@ class OnionRulesTest {
     assertTrue(message.contains("Runtime.exec"), message);
     assertTrue(message.contains("java.io.PrintStream"), message);
     assertTrue(message.contains("java.net.InetAddress"), message);
+    assertTrue(message.contains("java.net.URL"), message);
+    assertFalse(message.contains("java.net.URI"), "a URI is a value: " + message);
     assertTrue(message.contains("sharedkernel.domain.Period"), "shared kernel: " + message);
     assertTrue(message.contains("Instant.now()"), message);
   }

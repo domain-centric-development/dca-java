@@ -195,8 +195,9 @@ public final class OnionRules implements DcaRuleSet {
                 + " named File*, java.io.RandomAccessFile, java.io.Console and java.io.PrintStream"
                 + " (so a write to the standard output is reported), a type assignable to"
                 + " java.io.IOException or java.io.UncheckedIOException, any type in"
-                + " java.nio.file.., java.nio.channels.. or java.net.., java.lang.ProcessBuilder"
-                + " and java.lang.Process, nested types included. And no call of Runtime.exec, of"
+                + " java.nio.file.., java.nio.channels.. or java.net.. except java.net.URI,"
+                + " java.lang.ProcessBuilder and java.lang.Process, nested types included. A URI is"
+                + " a value; a URL is not, its equals resolves the host over the network. And no call of Runtime.exec, of"
                 + " System.getenv, System.getProperty, System.currentTimeMillis or"
                 + " System.nanoTime, nor of a zero-argument now() of a java.time type - now(Clock)"
                 + " with a clock handed in passes. In-memory streams and readers over a string, a"
@@ -263,7 +264,7 @@ public final class OnionRules implements DcaRuleSet {
     }
     return inPackageOrBelow(pkg, "java.nio.file")
         || inPackageOrBelow(pkg, "java.nio.channels")
-        || inPackageOrBelow(pkg, "java.net")
+        || (inPackageOrBelow(pkg, "java.net") && !topLevel.equals("java.net.URI"))
         || topLevel.equals("java.lang.ProcessBuilder")
         || topLevel.equals("java.lang.Process");
   }
