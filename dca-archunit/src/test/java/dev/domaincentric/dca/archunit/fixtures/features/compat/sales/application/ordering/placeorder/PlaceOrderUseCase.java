@@ -5,6 +5,7 @@ import dev.domaincentric.dca.archunit.fixtures.features.compat.sales.domain.mode
 import dev.domaincentric.dca.archunit.fixtures.features.compat.sales.domain.model.order.OrderId;
 import dev.domaincentric.dca.buildingblocks.application.TransactionBoundary;
 import dev.domaincentric.dca.buildingblocks.hexagonal.port.out.DomainEventPublisher;
+import java.time.Clock;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -31,7 +32,7 @@ public final class PlaceOrderUseCase implements PlaceOrderInputPort {
     boolean cleared = fraudCheck.clears(id);
     return transactionBoundary.inTransaction(
         () -> {
-          Order order = Order.place(id);
+          Order order = Order.place(id, Clock.systemUTC());
           orders.save(order);
           events.publishAndClearEvents(order);
           return new PlaceOrderResult(order.id().value(), cleared);

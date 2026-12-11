@@ -20,10 +20,17 @@ class OnionRulesTest {
 
   private static final String FIXTURES = Fixtures.ROOT + ".hexagonal";
   private static final String ASYNCHRONY = Fixtures.ROOT + ".asynchrony";
+  private static final String OUTSIDE = Fixtures.ROOT + ".outside";
+  private static final String LINE_SPLIT = Fixtures.ROOT + ".linesplit";
 
   @TestFactory
   Stream<DynamicTest> goodFixturePasses() {
-    return Fixtures.goodFixturePasses(OnionRules::new, FIXTURES + ".good");
+    return Fixtures.goodFixturePasses(
+        OnionRules::new,
+        FIXTURES + ".good",
+        // experimental, stricter than the shared good fixture, whose aggregate reads the system
+        // clock; positive fixture in fixtures.outside, see below
+        "DCA-ONI-005");
   }
 
   /** Every onion rule has a negative fixture. */
@@ -33,7 +40,11 @@ class OnionRulesTest {
         OnionRules::new,
         FIXTURES + ".bad",
         // negative fixture in fixtures.asynchrony, see below
-        "DCA-ONI-004");
+        "DCA-ONI-004",
+        // negative fixture in fixtures.outside, see below
+        "DCA-ONI-005",
+        // negative fixture in fixtures.linesplit, see below
+        "DCA-ONI-006");
   }
 
   @Test
@@ -72,5 +83,51 @@ class OnionRulesTest {
         new OnionRules(layout)
             .rules().stream().filter(r -> r.id().equals("DCA-ONI-004")).findFirst().orElseThrow();
     rule.check(DcaArchitecture.of(layout, new ClassFileImporter().importPackages(pkg)));
+  }
+
+  @Test
+  @DisplayName(
+      "DCA-ONI-005 passes a domain handed its instant and clock, an in-memory reader and a use case"
+          + " that reads the system clock")
+  void aDomainThatReachesNothingOutsidePasses() {
+    Fixtures.passes(OUTSIDE + ".good", "DCA-ONI-005");
+  }
+
+  @Test
+  @DisplayName(
+      "DCA-ONI-005 reports files, the environment, the system clock, processes, the network and"
+          + " the standard output in the domain, the shared kernel's included")
+  void aDomainReachingOutsideIsReported() {
+    String message = Fixtures.failure(OUTSIDE + ".bad", "DCA-ONI-005").getMessage();
+    assertTrue(message.contains("java.nio.file.Files"), message);
+    assertTrue(message.contains("java.io.UncheckedIOException"), message);
+    assertTrue(message.contains("System.getenv"), message);
+    assertTrue(message.contains("System.getProperty"), message);
+    assertTrue(message.contains("System.currentTimeMillis"), message);
+    assertTrue(message.contains("System.nanoTime"), message);
+    assertTrue(message.contains("java.lang.ProcessBuilder"), message);
+    assertTrue(message.contains("Runtime.exec"), message);
+    assertTrue(message.contains("java.io.PrintStream"), message);
+    assertTrue(message.contains("java.net.InetAddress"), message);
+    assertTrue(message.contains("sharedkernel.domain.Period"), "shared kernel: " + message);
+    assertTrue(message.contains("Instant.now()"), message);
+  }
+
+  @Test
+  @DisplayName(
+      "DCA-ONI-006 passes a value object that splits its own notation and a use case that splits"
+          + " lines")
+  void aDomainThatSplitsNoLinesPasses() {
+    Fixtures.passes(LINE_SPLIT + ".good", "DCA-ONI-006");
+  }
+
+  @Test
+  @DisplayName("DCA-ONI-006 reports String.lines, readLine on a buffered reader and nextLine")
+  void aDomainSplittingLinesIsReported() {
+    String message = Fixtures.failure(LINE_SPLIT + ".bad", "DCA-ONI-006").getMessage();
+    assertTrue(message.contains("String.lines()"), message);
+    assertTrue(message.contains("BufferedReader.readLine()"), message);
+    assertTrue(message.contains("LineNumberReader.readLine()"), "a subtype: " + message);
+    assertTrue(message.contains("Scanner.nextLine()"), message);
   }
 }

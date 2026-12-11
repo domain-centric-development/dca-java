@@ -611,3 +611,20 @@ any kind. For each concrete aggregate root, the ports whose method parameter or 
 generic arguments and arrays, inherited methods with the port's type arguments resolved — the traversal DCA-HEX-022
 uses) are at most one and that one has the repository role. Ids, values and read models are other types and pass.
 Fixtures `tactical.rootports.good|bad`.
+
+## 2026-12-11 — DCA-HEX-023, DCA-ONI-005, DCA-ONI-006: a port carries the model, the domain reaches nothing outside (WP-259)
+
+Three experimental rules, same ids in `dca-dotnet`, `dca-rust`, `dca-python`; all three are single ArchUnit rules and
+freezable. HEX-023 selects every interface with the output-port role and reads, per method (inherited ones with the
+port's type arguments resolved - the traversal of DCA-HEX-022, extended by the throws clause), the parameter, return
+and declared-failure types at any generic depth; reported: `java.io.File`, `java.nio.file..`, `java.nio.channels..`,
+types assignable to `InputStream|OutputStream|Reader|Writer|IOException|UncheckedIOException`, `java.net` socket
+types. Methods of `java..` supertypes (`Closeable.close()`) are not read. ONI-005 selects `inDomain()` (the shared
+kernel's domain included, as LAY-002) and forbids dependencies on `java.io.File*`, `RandomAccessFile`, `Console`,
+`PrintStream`, I/O failures, `java.nio.file..`, `java.nio.channels..`, `java.net..`, `ProcessBuilder`, `Process`,
+plus calls of `Runtime.exec`, `System.getenv|getProperty|currentTimeMillis|nanoTime` and a zero-argument `now()` of
+`java.time..`. ONI-006 forbids calls of `String.lines()`, `BufferedReader.readLine()|lines()` (subtypes included) and
+`Scanner.nextLine()`; Java cannot read `split`'s separator from the bytecode, so its reading is narrower than Rust's
+and Python's. The shared `hexagonal.good` fixture reads the system clock in its aggregate, so ONI-005 is excluded from
+its good-fixture run; the `features.compat` aggregate now takes a `Clock`, because that fixture's whole-catalog test
+runs experimental rules. Fixtures `hexagonal.medium.good|bad`, `outside.good|bad`, `linesplit.good|bad`.

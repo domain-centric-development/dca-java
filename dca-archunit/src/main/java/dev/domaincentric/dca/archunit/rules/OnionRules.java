@@ -5,6 +5,7 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
 import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.domain.JavaMethodCall;
 import dev.domaincentric.dca.archunit.DcaLayout;
 import dev.domaincentric.dca.archunit.DcaMarkers;
 import dev.domaincentric.dca.archunit.DcaRule;
@@ -27,7 +28,9 @@ public final class OnionRules implements DcaRuleSet {
             domainMustNotAccessApplication(),
             domainMustBeFrameworkIndependent(),
             domainModelsMustNotHaveFrameworkAnnotations(),
-            domainLayerMustStaySynchronous());
+            domainLayerMustStaySynchronous(),
+            domainReachesNothingOutsideTheProcess(),
+            domainSplitsNoTextIntoLines());
   }
 
   @Override
@@ -158,6 +161,149 @@ public final class OnionRules implements DcaRuleSet {
                 + " checked unless the layout setting for asynchronous types names them. The"
                 + " application and adapter layers are not selected. An empty list checks nothing;"
                 + " an empty selection passes.");
+  }
+
+  /**
+   * DCA-ONI-005 (experimental). The domain uses none of the platform's ways out of the process:
+   * file system, paths, network, processes, environment, system clock.
+   */
+  public DcaRule domainReachesNothingOutsideTheProcess() {
+    return DcaRule.of(
+            "DCA-ONI-005",
+            "The domain reaches nothing outside the process",
+            "DCA-ONI-002 keeps frameworks out of the domain but lets the platform library in, and"
+                + " the platform library is where files, paths, sockets, processes, the"
+                + " environment and the system clock are. A domain that reads a file, asks the"
+                + " environment or the clock depends on the machine it runs on: it is neither"
+                + " deterministic nor testable without that machine. Time and the outside reach"
+                + " the domain through a port or as a value",
+            arch ->
+                noClasses()
+                    .that(arch.inDomain())
+                    .should()
+                    .dependOnClassesThat(OUTSIDE_TYPES)
+                    .orShould()
+                    .callMethodWhere(OUTSIDE_CALLS)
+                    .allowEmptyShould(true))
+        .experimental()
+        .selecting(
+            "Classes in <module>.domain.. of every module root, the shared kernel's domain"
+                + " included.")
+        .checking(
+            "No dependency - in a signature, a field, an annotation or a method body - on a type"
+                + " of the platform's file system, paths, network or processes: a java.io type"
+                + " named File*, java.io.RandomAccessFile, java.io.Console and java.io.PrintStream"
+                + " (so a write to the standard output is reported), a type assignable to"
+                + " java.io.IOException or java.io.UncheckedIOException, any type in"
+                + " java.nio.file.., java.nio.channels.. or java.net.., java.lang.ProcessBuilder"
+                + " and java.lang.Process, nested types included. And no call of Runtime.exec, of"
+                + " System.getenv, System.getProperty, System.currentTimeMillis or"
+                + " System.nanoTime, nor of a zero-argument now() of a java.time type - now(Clock)"
+                + " with a clock handed in passes. In-memory streams and readers over a string, a"
+                + " date or an instant held as a value and java.io.Serializable pass. The"
+                + " application and adapter layers are not selected. An empty selection passes.",
+            "hand the domain the value it needs - the instant, the setting, the content - or let"
+                + " it ask through an output port the adapter implements");
+  }
+
+  /**
+   * DCA-ONI-006 (experimental, heuristic). The domain calls none of the platform's methods that
+   * split text into lines: reading a document line by line is the format's grammar, the adapter's
+   * work.
+   */
+  public DcaRule domainSplitsNoTextIntoLines() {
+    return DcaRule.of(
+            "DCA-ONI-006",
+            "The domain does not split text into lines (heuristic)",
+            "Splitting text into lines is reading a document - the grammar of a file format, the"
+                + " work of the adapter that reads the medium and hands the domain its model. A"
+                + " domain that splits lines holds the document's text instead of the model, and"
+                + " every change of the format reaches it. A value object that parses its own"
+                + " short notation splits nothing into lines and passes",
+            arch ->
+                noClasses()
+                    .that(arch.inDomain())
+                    .should()
+                    .callMethodWhere(LINE_SPLITS)
+                    .allowEmptyShould(true))
+        .experimental()
+        .selecting(
+            "Classes in <module>.domain.. of every module root, the shared kernel's domain"
+                + " included.")
+        .checking(
+            "A heuristic over the calls. No call of String.lines(), of readLine() or lines() on a java.io.BufferedReader or"
+                + " a subtype of it, or of java.util.Scanner.nextLine(). String.split and"
+                + " Pattern.split are not reported whatever they split on: the bytecode carries"
+                + " the call but not the separator it is handed, so this reading is narrower than"
+                + " one over the source - a split on a line break or a tab passes here and is for"
+                + " the review. Reading a file line by line is also reported by DCA-ONI-005. The"
+                + " application and adapter layers are not selected. An empty selection passes.",
+            "let the adapter read the document and hand the domain the model it describes");
+  }
+
+  /** Types of the platform's file system, paths, network and processes. */
+  private static final DescribedPredicate<JavaClass> OUTSIDE_TYPES =
+      DescribedPredicate.describe(
+          "a type of the file system, paths, network or processes", OnionRules::isOutsideType);
+
+  private static boolean isOutsideType(JavaClass type) {
+    JavaClass base = type.getBaseComponentType();
+    String name = base.getName();
+    String pkg = base.getPackageName();
+    String topLevel = name.contains("$") ? name.substring(0, name.indexOf('$')) : name;
+    if (pkg.equals("java.io")
+        && (topLevel.startsWith("java.io.File")
+            || List.of("java.io.RandomAccessFile", "java.io.Console", "java.io.PrintStream")
+                .contains(topLevel))) {
+      return true;
+    }
+    if (base.isAssignableTo("java.io.IOException")
+        || base.isAssignableTo("java.io.UncheckedIOException")) {
+      return true;
+    }
+    return inPackageOrBelow(pkg, "java.nio.file")
+        || inPackageOrBelow(pkg, "java.nio.channels")
+        || inPackageOrBelow(pkg, "java.net")
+        || topLevel.equals("java.lang.ProcessBuilder")
+        || topLevel.equals("java.lang.Process");
+  }
+
+  private static final List<String> SYSTEM_READS =
+      List.of("getenv", "getProperty", "currentTimeMillis", "nanoTime");
+
+  /** Calls that start a process, read the environment or read the system clock. */
+  private static final DescribedPredicate<JavaMethodCall> OUTSIDE_CALLS =
+      DescribedPredicate.describe(
+          "starts a process, reads the environment or reads the system clock",
+          call -> {
+            String owner = call.getTargetOwner().getName();
+            String method = call.getTarget().getName();
+            int arity = call.getTarget().getRawParameterTypes().size();
+            return (owner.equals("java.lang.Runtime") && method.equals("exec"))
+                || (owner.equals("java.lang.System") && SYSTEM_READS.contains(method))
+                || (inPackageOrBelow(call.getTargetOwner().getPackageName(), "java.time")
+                    && method.equals("now")
+                    && arity == 0);
+          });
+
+  /** Calls that split text into lines. */
+  private static final DescribedPredicate<JavaMethodCall> LINE_SPLITS =
+      DescribedPredicate.describe(
+          "splits text into lines",
+          call -> {
+            JavaClass owner = call.getTargetOwner();
+            String method = call.getTarget().getName();
+            if (!call.getTarget().getRawParameterTypes().isEmpty()) {
+              return false;
+            }
+            return (owner.getName().equals("java.lang.String") && method.equals("lines"))
+                || (owner.isAssignableTo("java.io.BufferedReader")
+                    && (method.equals("readLine") || method.equals("lines")))
+                || (owner.getName().equals("java.util.Scanner") && method.equals("nextLine"));
+          });
+
+  private static boolean inPackageOrBelow(String pkg, String root) {
+    return pkg.equals(root) || pkg.startsWith(root + ".");
   }
 
   /** The type itself, a generic form of it or a type nested in it. */

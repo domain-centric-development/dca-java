@@ -39,7 +39,9 @@ class HexagonalRulesTest {
         // informational diagnostic, never fails; observed in .hexagonal.authorization
         "DCA-HEX-020",
         // negative fixture in .hexagonal.godport
-        "DCA-HEX-022");
+        "DCA-HEX-022",
+        // negative fixture in .hexagonal.medium
+        "DCA-HEX-023");
   }
 
   /**
@@ -371,5 +373,37 @@ class HexagonalRulesTest {
   @Test
   void oneConceptAnUntypedMethodOverloadsAndAOneMethodPortPass() {
     Fixtures.passes(FIXTURES + ".godport.good", "DCA-HEX-022");
+  }
+
+  /**
+   * DCA-HEX-023: a path list with a declared I/O failure, an optional file, an output stream
+   * parameter, a reader bound through an inherited generic method and a declared unchecked I/O
+   * failure are reported; a method of the same port naming none is not.
+   */
+  @Test
+  @DisplayName("DCA-HEX-023 reports an output port whose signatures carry the medium")
+  void anOutputPortCarryingTheMediumIsReported() {
+    String message = Fixtures.failure(FIXTURES + ".medium.bad", "DCA-HEX-023").getMessage();
+
+    assertTrue(
+        message.contains("LoanFiles.loanFiles() carries java.io.IOException, java.nio.file.Path"),
+        message);
+    assertTrue(message.contains("LoanFiles.archived(LoanId) carries java.io.File"), message);
+    assertTrue(
+        message.contains("LoanFiles.write(LoanId, OutputStream) carries java.io.OutputStream"),
+        message);
+    assertTrue(message.contains("MemberText.open() carries java.io.BufferedReader"), message);
+    assertTrue(
+        message.contains("MemberText.flush() carries java.io.UncheckedIOException"), message);
+    assertTrue(!message.contains("count()"), message);
+  }
+
+  /**
+   * A repository speaking the model with an adapter that reads files, and a port that inherits a
+   * platform close() pass.
+   */
+  @Test
+  void anOutputPortSpeakingTheModelPasses() {
+    Fixtures.passes(FIXTURES + ".medium.good", "DCA-HEX-023");
   }
 }

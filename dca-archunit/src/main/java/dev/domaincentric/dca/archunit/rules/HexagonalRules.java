@@ -67,7 +67,8 @@ public final class HexagonalRules implements DcaRuleSet {
             outputPortImplementationsResideInOutgoingAdapters(),
             claimsOnlyAuthorizationIsDeclaredOnTheRoute(),
             outgoingAdaptersDoNotChangeAggregates(),
-            outputPortsServeOneConcept());
+            outputPortsServeOneConcept(),
+            outputPortsCarryNoMediumType());
   }
 
   /**
@@ -1073,6 +1074,125 @@ public final class HexagonalRules implements DcaRuleSet {
             "split the port along the groups, one port per concept, each named for it");
   }
 
+  /**
+   * DCA-HEX-023 (experimental). An output port is the domain's contract with the outside and speaks
+   * the model: no signature of it names a type of the platform's file, path, stream, channel or
+   * socket API, nor the platform's I/O failure.
+   */
+  public DcaRule outputPortsCarryNoMediumType() {
+    return DcaRule.of(
+            "DCA-HEX-023",
+            "An output port carries no type of the medium it reaches",
+            "A port is the domain's contract with the outside; it speaks the model - the"
+                + " aggregate, its values, a read model. A port that hands over the medium - a"
+                + " file, a path, a stream, a socket, the failure of reading one - leaves the"
+                + " translation from the medium into the model to its caller, and the caller is"
+                + " the application and in the end the domain: the adapter only moves bytes, the"
+                + " format's grammar moves inward. The adapter behind the port reads the medium"
+                + " and returns the model",
+            arch -> {
+              DescribedPredicate<JavaClass> outputPort = arch.layout().markers().is("outputPort");
+              return classes()
+                  .that(
+                      DescribedPredicate.describe(
+                          "are output port interfaces", c -> c.isInterface() && outputPort.test(c)))
+                  .should(carryNoMediumType())
+                  .allowEmptyShould(true);
+            })
+        .experimental()
+        .selecting(
+            "Every interface anywhere under scan assignable to the output-port role -"
+                + " repositories, stores, gateways, event publishers and every other output port"
+                + " alike - with its methods, inherited ones included, the type arguments it gives"
+                + " its supertypes resolved; static methods and the methods of platform supertypes"
+                + " (java..) are not selected. Of each method its parameter types, its return type"
+                + " and the types of its throws clause are read, unwrapped from generic arguments,"
+                + " bounds and arrays at any depth, so List<Path> and Optional<File> count.")
+        .checking(
+            "None of those types is a type of the platform's file, path, stream, channel or"
+                + " socket API, nor the platform's I/O failure: java.io.File, any type in"
+                + " java.nio.file.. or java.nio.channels.., a type assignable to java.io.InputStream,"
+                + " java.io.OutputStream, java.io.Reader or java.io.Writer, a java.net type"
+                + " assignable to Socket, ServerSocket, DatagramSocket or SocketAddress or named"
+                + " Socket*, and a type assignable to java.io.IOException or"
+                + " java.io.UncheckedIOException - declared in the throws clause or wrapped in the"
+                + " return type. A port extending java.io.Closeable is not reported for its"
+                + " inherited close(). The implementations of the ports are not selected; an"
+                + " adapter reads and writes the medium freely. Each method that names such a type"
+                + " is reported with the types it names. An empty selection passes.",
+            "let the port take and return the model - the aggregate, its values or a read model -"
+                + " and translate the medium in the adapter that implements it");
+  }
+
+  /** Each method of a port that names a medium type, with the medium types it names. */
+  private static ArchCondition<JavaClass> carryNoMediumType() {
+    return new ArchCondition<>("carry no type of the medium they reach") {
+      @Override
+      public void check(JavaClass port, ConditionEvents events) {
+        involvedBySignature(port, true)
+            .forEach(
+                (method, involved) -> {
+                  List<String> media =
+                      involved.stream()
+                          .filter(HexagonalRules::isMediumType)
+                          .map(JavaClass::getName)
+                          .distinct()
+                          .sorted()
+                          .toList();
+                  if (!media.isEmpty()) {
+                    events.add(
+                        SimpleConditionEvent.violated(
+                            port,
+                            port.getName()
+                                + "."
+                                + method
+                                + " carries "
+                                + String.join(", ", media)
+                                + " "
+                                + port.getSourceCodeLocation()));
+                  }
+                });
+      }
+    };
+  }
+
+  private static final List<String> MEDIUM_SUPERTYPES =
+      List.of(
+          "java.io.InputStream",
+          "java.io.OutputStream",
+          "java.io.Reader",
+          "java.io.Writer",
+          "java.io.IOException",
+          "java.io.UncheckedIOException");
+
+  private static final List<String> SOCKET_SUPERTYPES =
+      List.of(
+          "java.net.Socket",
+          "java.net.ServerSocket",
+          "java.net.DatagramSocket",
+          "java.net.SocketAddress");
+
+  /** A type of the platform's file, path, stream, channel or socket API, or its I/O failure. */
+  static boolean isMediumType(JavaClass type) {
+    String name = type.getName();
+    String pkg = type.getPackageName();
+    if (name.equals("java.io.File")
+        || inPackageOrBelow(pkg, "java.nio.file")
+        || inPackageOrBelow(pkg, "java.nio.channels")) {
+      return true;
+    }
+    if (MEDIUM_SUPERTYPES.stream().anyMatch(type::isAssignableTo)) {
+      return true;
+    }
+    return pkg.equals("java.net")
+        && (type.getSimpleName().startsWith("Socket")
+            || SOCKET_SUPERTYPES.stream().anyMatch(type::isAssignableTo));
+  }
+
+  private static boolean inPackageOrBelow(String pkg, String root) {
+    return pkg.equals(root) || pkg.startsWith(root + ".");
+  }
+
   /** Types of the domain: in the domain layer or carrying one of its building-block roles. */
   private static DescribedPredicate<JavaClass> domainType(DcaArchitecture arch) {
     DescribedPredicate<JavaClass> inDomain = arch.inDomain();
@@ -1169,6 +1289,15 @@ public final class HexagonalRules implements DcaRuleSet {
    * arguments and arrays, the type arguments the interface gives its supertypes resolved.
    */
   static java.util.Map<String, java.util.Set<JavaClass>> involvedBySignature(JavaClass port) {
+    return involvedBySignature(port, false);
+  }
+
+  /**
+   * As {@link #involvedBySignature(JavaClass)}; with {@code declaredFailures} the types of each
+   * method's throws clause are named as well.
+   */
+  static java.util.Map<String, java.util.Set<JavaClass>> involvedBySignature(
+      JavaClass port, boolean declaredFailures) {
     java.util.Map<String, java.util.Map<String, JavaType>> bindings = new java.util.HashMap<>();
     java.util.Deque<JavaClass> todo = new java.util.ArrayDeque<>(List.of(port));
     bindings.put(port.getName(), java.util.Map.of());
@@ -1206,6 +1335,9 @@ public final class HexagonalRules implements DcaRuleSet {
         java.util.Set<JavaClass> involved = new java.util.LinkedHashSet<>();
         method.getParameterTypes().forEach(t -> involve(t, own, involved, 0));
         involve(method.getReturnType(), own, involved, 0);
+        if (declaredFailures) {
+          method.getThrowsClause().getTypes().forEach(t -> involve(t, own, involved, 0));
+        }
         String key =
             method.getName()
                 + "("
