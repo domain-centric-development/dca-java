@@ -4,6 +4,8 @@ All notable changes to this artifact. Format: [Keep a Changelog](https://keepach
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-31
+
 ### Added
 
 **`DCA-HEX-023` — an output port carries no type of the medium it reaches, experimental.** Over every output port,
@@ -16,7 +18,7 @@ inherited methods with their type arguments resolved, no parameter, return type 
 kernel's included, depends on no file, path, network or process type of the platform (`java.io.File*`,
 `RandomAccessFile`, `Console`, `PrintStream`, I/O failures, `java.nio.file..`, `java.nio.channels..`, `java.net..`,
 `ProcessBuilder`, `Process`) and calls neither `Runtime.exec`, `System.getenv|getProperty|currentTimeMillis|nanoTime`
-nor a zero-argument `now()` of `java.time`; `now(Clock)` passes. Freezable.
+nor a zero-argument `now()` of `java.time`; `now(Clock)` and a `java.net.URI` pass, a `URL` does not. Freezable.
 
 **`DCA-ONI-006` — the domain does not split text into lines, experimental, heuristic.** No `String.lines()`,
 `BufferedReader.readLine()`/`lines()` (subtypes included) or `Scanner.nextLine()` in the domain layer. `split` is not
